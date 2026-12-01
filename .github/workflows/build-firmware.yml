@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: MIT
+#
+# ZWRT 固件打包：按机型生成 .config -> 拉 feeds -> 编译 -> 上传固件与校验和。
+#
+# 触发方式：
+#   1. 本文件被 upstream-sync.yml 用 workflow_dispatch 触发（上游有新提交时）；
+#   2. 在 Actions 页面手动 Run workflow（可选机型、可选包）。
+#
+# 注意：
+#   * GitHub 托管 runner 只有 ~14 GB 空闲磁盘，OpenWrt 完整构建要 ~25 GB，
+#     所以第一步必须清理预装 SDK；否则会在编译中途 "No space left on device"。
+#   * dae / mcfast 依赖 bpf-headers，会额外构建 llvm-bpf（很慢）。
+#   * dae 运行时需要内核 BTF，因此只要包列表里有 dae/mcfast，就自动打开
+#     KERNEL_XDP_SOCKETS + KERNEL_DEBUG_INFO_BTF，并关掉 DEBUG_INFO_REDUCED。
+#   * 公共仓库的 Actions 分钟数不限；私有 fork 每月 2000 分钟（一次完整构建约 150-240 分钟）。
+
+name: Build firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: 'Target profile'
+        type: choice
+        default: zte_zxslc-sr1010
+        options:
+          - zte_zxslc-sr1010
+          - zte_zxslc-sr1010-max
+          - star_sg350h
+          - zte_f7005mv3
+          - zte_g7615
+          - zte_g7615av5
+      packages:
+        description: '额外软件包（空格分隔）'
+        type: string
+        default: 'luci-app-zte-iptv luci-app-fwupdate fwupdate dae mcfast'
+      jobs:
+        description: '并行度（-j）'
+        type: string
+        default: '4'
+      publish_release:
+        description: '把固件发布成 GitHub Release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # publish_release 需要
+
+concurrency:
+  group: build-firmware-${{ github.ref }}-${{ inputs.device || 'auto' }}
+  cancel-in-progress: false
+
+env:
+  DEVICE: ${{ inputs.device || 'zte_zxslc-sr1010' }}
+  PKGS: ${{ inputs.packages || 'luci-app-zte-iptv luci-app-fwupdate fwupdate dae mcfast' }}
+  JOBS: ${{ inputs.jobs || '4' }}
+  GIT_TERMINAL_PROMPT: '0'
+
+jobs:
+  build:
+    name: ${{ inputs.device || 'zte_zxslc-sr1010' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 关键：托管 runner 的 / 只有约 14 GB 可用，先腾出空间
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      "$AGENT_TOOLSDIRECTORY" /usr/local/lib/node_modules 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+          avail=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          if [ "$avail" -lt 30 ]; then
+            echo "::error::清理后仅剩 ${avail}G，不足 30G，构建会中途失败"
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          ALL="ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+          bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext \
+          gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 \
+          libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+          libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld \
+          llvm lrzsz mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip \
+          python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools \
+          subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd"
+          AVAIL=""
+          for p in $ALL; do
+            apt-cache show "$p" >/dev/null 2>&1 && AVAIL="$AVAIL $p"
+          done
+          sudo apt-get install -y --no-install-recommends $AVAIL
+          make --version | head -1   # 必须是 GNU make >= 4.0
+
+      - name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-dl-${{ hashFiles('feeds.conf.default') }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-dl-${{ hashFiles('feeds.conf.default') }}-
+            zwrt-dl-
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+          : > .config
+          {
+            echo "CONFIG_TARGET_zte=y"
+            echo "CONFIG_TARGET_zte_zx279133=y"
+            echo "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y"
+            echo "CONFIG_CCACHE=y"
+            for p in $PKGS; do echo "CONFIG_PACKAGE_${p}=y"; done
+            case " $PKGS " in
+              *" dae "*|*" mcfast "*)
+                echo "CONFIG_KERNEL_XDP_SOCKETS=y"
+                echo "CONFIG_KERNEL_BPF_EVENTS=y"
+                echo "CONFIG_KERNEL_DEBUG_INFO=y"
+                echo "# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set"
+                echo "CONFIG_KERNEL_DEBUG_INFO_BTF=y"
+                echo "CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y"
+                ;;
+            esac
+          } >> .config
+
+          make defconfig
+
+          # 关键校验：defconfig 会静默丢弃依赖不满足的包（dae 就踩过这个坑）
+          fail=0
+          for p in $PKGS; do
+            if ! grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
+              echo "::error::CONFIG_PACKAGE_${p} 被 defconfig 丢弃，依赖不满足"
+              fail=1
+            fi
+          done
+          [ "$fail" = 0 ] || exit 1
+
+          echo "### 配置" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(luci-app-zte|dae|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config >> $GITHUB_STEP_SUMMARY || true
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Download sources
+        run: make download -j8 || make download -j1 V=s
+
+      - name: Build
+        run: |
+          set -o pipefail
+          make -j"${JOBS}" 2>&1 | tee build.log
+
+      - name: Collect artifacts
+        if: success()
+        run: |
+          OUT=bin/targets/zte/zx279133
+          ls -la "$OUT"
+          (cd "$OUT" && sha256sum * > SHA256SUMS.txt)
+          {
+            echo "### 固件产物（$DEVICE）"
+            echo '```'
+            cat "$OUT/SHA256SUMS.txt"
+            echo '```'
+          } >> $GITHUB_STEP_SUMMARY
+
+      - name: Upload firmware
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ env.DEVICE }}-${{ github.sha }}
+          path: |
+            bin/targets/zte/zx279133/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish release
+        if: success() && inputs.publish_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="zwrt-${DEVICE}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          gh release create "$TAG" \
+            bin/targets/zte/zx279133/* \
+            --title "ZWRT ${DEVICE} ${TAG}" \
+            --notes "Automated build from ${GITHUB_SHA} (device: ${DEVICE})"
+
+      - name: Dump failure context
+        if: failure()
+        run: |
+          echo "::group::last 120 lines of build.log"
+          tail -120 build.log 2>/dev/null || true
+          echo "::endgroup::"
+          df -h /
+          free -m

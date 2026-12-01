@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: MIT
+#
+# 上游同步：把 fxfall/ZWRT 的 master 合进本 fork 的 master。
+#
+# 说明：
+#   本 fork 的 master 上多了 .github/workflows/ 这两个运维文件，所以一旦推送，
+#   fork 就不再是上游的严格祖先，"纯快进"只在上游更新后第一次同步时成立。
+#   因此这里的策略是：能快进就快进（--ff-only），不能快进就产生一个合并提交，
+#   两个 workflow 文件与你自己后续的改动都不会丢。
+#
+# 需要仓库设置：Settings -> Actions -> General -> Workflow permissions
+#   选择 "Read and write permissions"，否则 GITHUB_TOKEN 无法 push。
+
+name: Sync upstream (fxfall/ZWRT)
+
+on:
+  schedule:
+    # 每 4 小时检查一次（UTC 时间）
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      build:
+        description: '同步后是否自动触发固件构建'
+        type: boolean
+        default: true
+      force_build:
+        description: '即使上游没有新提交也强制触发一次构建'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # 需要 push 到 master
+  actions: write    # 需要 dispatch build-firmware.yml
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge fxfall/ZWRT into ${{ github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout fork master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Compare upstream with fork
+        id: cmp
+        run: |
+          git remote add upstream https://github.com/fxfall/ZWRT.git
+          git fetch --no-tags --prune upstream master
+          UP=$(git rev-parse upstream/master)
+          CUR=$(git rev-parse HEAD)
+          echo "upstream=${UP}" >> "$GITHUB_OUTPUT"
+          echo "fork=${CUR}"     >> "$GITHUB_OUTPUT"
+          # 注意：不能用 "UP != CUR" 判断，因为本 fork 自带 workflow 提交，
+          # HEAD 永远不等于上游 HEAD，那样会每次定时任务都白跑一次构建。
+          # 正确判据：上游 master 是否已被本 fork 完全包含。
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::上游无新提交（fork 已包含 $UP）"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::上游有新提交：$CUR .. $UP"
+            echo "### 上游新提交" >> "$GITHUB_STEP_SUMMARY"
+            git log --oneline --no-merges HEAD..upstream/master | head -30 >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Fast-forward or merge upstream
+        if: steps.cmp.outputs.changed == 'true'
+        run: |
+          git config user.name  "zwrt-sync-bot"
+          git config user.email "zwrt-sync-bot@users.noreply.github.com"
+          UP="${{ steps.cmp.outputs.upstream }}"
+          if git merge-base --is-ancestor HEAD upstream/master; then
+            echo "::notice::快进合并"
+            git merge --ff-only upstream/master
+          else
+            echo "::notice::fork 有本地提交，改用合并提交（不丢本 fork 的 workflow 文件）"
+            if ! git merge --no-ff --no-edit \
+                 -m "merge upstream fxfall/ZWRT@${UP:0:12}" upstream/master; then
+              echo "::error::合并冲突。请手动解决：git fetch upstream && git merge upstream/master"
+              git merge --abort || true
+              exit 1
+            fi
+          fi
+          git push origin HEAD:master
+          echo "merged=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch firmware build
+        if: |
+          inputs.build != false && (steps.cmp.outputs.changed == 'true' || inputs.force_build == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run build-firmware.yml \
+            --ref master \
+            --field device="${{ vars.DEFAULT_DEVICE || 'zte_zxslc-sr1010' }}"
+          echo "::notice::已触发 build-firmware.yml（device=${{ vars.DEFAULT_DEVICE || 'zte_zxslc-sr1010' }}）"
