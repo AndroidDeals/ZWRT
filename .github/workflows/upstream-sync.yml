@@ -97,7 +97,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # 必须显式 --repo：checkout 之后 origin 指向的是触发仓库，
+          # 但本地开发时 origin 往往还是上游，不指定会 404 到 fxfall/ZWRT 上。
           gh workflow run build-firmware.yml \
+            --repo "${{ github.repository }}" \
             --ref master \
             --field device="${{ vars.DEFAULT_DEVICE || 'zte_zxslc-sr1010' }}"
           echo "::notice::已触发 build-firmware.yml（device=${{ vars.DEFAULT_DEVICE || 'zte_zxslc-sr1010' }}）"
