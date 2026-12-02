@@ -5,11 +5,13 @@
 # and CPUFreq are enabled across all PON ONUs; experimental_sqm defaults to 0 so
 # untouched installs stay on verified flat single-queue Q0 wire-speed fastpath)
 #
-# "Add DTS & Run" workflow for new ZX279133 / ZX279132 PON ONUs:
+# "Add 2 Files & Run" drop-in workflow for new ZX279133 / ZX279132 PON ONUs:
 #   1. Add target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-<slug>.dts
 #      (#include "zx279133-xgpon-onu.dtsi") declaring only board-specific 2.5G
 #      PHY, optical BOSA GPIOs/pads, LEDs, and flash partition map.
-#   2. Add a `define Device/<vendor>_<model>` block below inheriting:
+#   2. Add a standalone profile under image/boards/community/<vendor>_<model>.mk
+#      (auto-included by image/Makefile with zero edits to Config.in or CI)
+#      inheriting:
 #        - `$(Device/zte-xgpon-onu-zxboot-ubi)` for stock `zxboot` `kernel1`
 #          pure-FIT slot (0x99999999 header, rootfs_size=0) + shared `linux,ubi`
 #          (`ubi0:rootfs` + `ubi0:rootfs_data` via sysupgrade-tar) boards like SG350H,
@@ -61,8 +63,6 @@ define Device/zte-xgpon-onu-zxboot-ubi
   KERNEL = kernel-bin | gzip | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb | zte-onu-kernel-slot 0x2000000
   KERNEL_SIZE := 32256k
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
-  ARTIFACTS := $(if $(IB),,$(if $(CONFIG_TARGET_ROOTFS_INITRAMFS),initramfs-factory.bin))
-  ARTIFACT/initramfs-factory.bin := zte-onu-initramfs-factory 0x2000000
 endef
 
 # Standard OpenWrt NAND/SPI-NAND (raw kernel + shared linux,ubi sysupgrade-tar).
@@ -81,6 +81,22 @@ define Device/star_sg350h
   SUPPORTED_DEVICES += star,sg350h zte,sg351-sg350-v1.1 zte,zxslc-sg351-sg350-v1_1
 endef
 TARGET_DEVICES += star_sg350h
+
+# CMDC HX5-9saLite (OEM board "F627"): same zxboot pure-FIT + shared-UBI layout
+# as the SG350H, but its zxboot (V32.AA1.04) resolves the FIT configuration from
+# the SOFT VID stored as "ZXICVID" at others+0x400000 (0x00180491) before
+# falling back to #conf@133, so the configuration node must carry that VID
+# instead of the SG350H's 0x00080002. The 2.5G port is a Realtek RTL8226 /
+# RTL8221B (clause 45, MDIO1 address 5) rather than the SG350H's GPY211C.
+define Device/cmdc_hx5-9salite
+  $(Device/zte-xgpon-onu-zxboot-ubi)
+  DEVICE_VENDOR := CMDC
+  DEVICE_MODEL := HX5-9saLite
+  DEVICE_DTS := zx279133-cmdc-hx5-9salite
+  DEVICE_DTS_CONFIG := conf@00180491
+  SUPPORTED_DEVICES += cmdc,hx5-9salite
+endef
+TARGET_DEVICES += cmdc_hx5-9salite
 
 define Device/zte_f7005mv3
   $(Device/zte-xgpon-onu-nand-ubi)
@@ -109,8 +125,8 @@ TARGET_DEVICES += zte_g7615
 # Vendor backup proves an RTL8226B-class 2.5G PHY at MDIO0 PHY1 and a
 # GN28L95 XG-PON BOSA, i.e. closer to F7005MV3 than to the SG350H design.
 # Upstream optical is a COMBO PON (XG-PON + GPON): vendor boot configures both
-# SerDes profiles then commits XG-PON. ZWRT has both profiles and defaults to
-# xgpon via zte-pon-tools (/etc/config/pon); switchable to gpon via UCI.
+# SerDes profiles then commits XG-PON. ZWRT defaults to xgpon via
+# zte-pon-tools (/etc/config/pon) and supports switching to gpon / 10gepon / epon.
 # This is an FTTR master: a second, downstream optical port lives inside the
 # ASIC as netdev "mini-olt" (PON1). ZWRT has no mini-OLT driver yet, so this
 # profile brings up the upstream ONU side only; do not claim FTTR parity.
