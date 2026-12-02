@@ -1,0 +1,18 @@
+#!/bin/sh
+#
+# 默认主题设为 Argon。
+#
+# 为什么要这条：luci-theme-argon 和 luci-theme-design 都带 uci-defaults，
+# 分别叫 30_luci-theme-argon / 30_luci-theme-design，按文件名排序执行，
+# design 在后，会把 luci.main.mediaurlbase 覆盖回 /luci-static/design。
+# 用 99-zz- 前缀保证本脚本最后执行。
+
+[ -d /www/luci-static/argon ] || exit 0
+
+uci -q batch <<-EOF
+	set luci.themes.Argon=/luci-static/argon
+	set luci.main.mediaurlbase=/luci-static/argon
+	commit luci
+EOF
+
+exit 0

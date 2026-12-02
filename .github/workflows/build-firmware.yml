@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: MIT
 #
-# ZWRT 固件打包：按机型生成 .config -> 拉 feeds -> 编译 -> 上传固件与校验和。
+# SR1010 (星云MAX) 定制打包：
+#   ZWRT 最新源码 + cnjn 的独家定制（configs/sr1010-zwrt-cnjn.config + zte_mesh feed）
+#   + fork 本地默认值（package/zwrt-local：Argon 主题、fwupdate 指向本仓库）
 #
-# 触发方式：
-#   1. 本文件被 upstream-sync.yml 用 workflow_dispatch 触发（上游有新提交时）；
-#   2. 在 Actions 页面手动 Run workflow（可选机型、可选包）。
+# 触发：
+#   1. upstream-sync.yml 在上游有新提交时 workflow_dispatch；
+#   2. 手动 Run workflow（可选机型、可选配置文件）。
 #
 # 注意：
-#   * GitHub 托管 runner 只有 ~14 GB 空闲磁盘，OpenWrt 完整构建要 ~25 GB，
-#     所以第一步必须清理预装 SDK；否则会在编译中途 "No space left on device"。
-#   * dae / mcfast 依赖 bpf-headers，会额外构建 llvm-bpf（很慢）。
-#   * dae 运行时需要内核 BTF，因此只要包列表里有 dae/mcfast，就自动打开
-#     KERNEL_XDP_SOCKETS + KERNEL_DEBUG_INFO_BTF，并关掉 DEBUG_INFO_REDUCED。
-#   * 公共仓库的 Actions 分钟数不限；私有 fork 每月 2000 分钟（一次完整构建约 150-240 分钟）。
+#   * GitHub runner 只有 ~14 GB 空闲磁盘，OpenWrt 要 ~25 GB，必须先清理预装 SDK。
+#   * dae 依赖 host Go 引导包，只能在 x86_64 主机构建（arm64 会报
+#     "go-bootstrap cannot be installed on linux/arm64"），脚本里已提前拦截。
+#   * dae/mcfast 依赖 bpf-headers，会额外构建 llvm-bpf（很慢）。
+#   * 只要配置文件里有 dae/mcfast，就自动打开 KERNEL_XDP_SOCKETS + BTF，
+#     并关掉 DEBUG_INFO_REDUCED（否则 BTF 开不起来，dae 的 eBPF 程序降级）。
 
 name: Build firmware
 
@@ -30,10 +32,10 @@ on:
           - zte_f7005mv3
           - zte_g7615
           - zte_g7615av5
-      packages:
-        description: '额外软件包（空格分隔）'
+      config_fragment:
+        description: '要并入 .config 的定制片段（相对仓库路径，留空表示不追加）'
         type: string
-        default: 'luci-app-zte-iptv luci-app-fwupdate fwupdate dae mcfast'
+        default: 'configs/sr1010-zwrt-cnjn.config'
       jobs:
         description: '并行度（-j）'
         type: string
@@ -41,10 +43,10 @@ on:
       publish_release:
         description: '把固件发布成 GitHub Release'
         type: boolean
-        default: false
+        default: true
 
 permissions:
-  contents: write   # publish_release 需要
+  contents: write
 
 concurrency:
   group: build-firmware-${{ github.ref }}-${{ inputs.device || 'auto' }}
@@ -52,7 +54,7 @@ concurrency:
 
 env:
   DEVICE: ${{ inputs.device || 'zte_zxslc-sr1010' }}
-  PKGS: ${{ inputs.packages || 'luci-app-zte-iptv luci-app-fwupdate fwupdate dae mcfast' }}
+  CONFIG_FRAGMENT: ${{ inputs.config_fragment || 'configs/sr1010-zwrt-cnjn.config' }}
   JOBS: ${{ inputs.jobs || '4' }}
   GIT_TERMINAL_PROMPT: '0'
   CCACHE_MAXSIZE: '3G'
@@ -69,7 +71,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 关键：托管 runner 的 / 只有约 14 GB 可用，先腾出空间
       - name: Free disk space
         run: |
           df -h /
@@ -100,7 +101,7 @@ jobs:
             apt-cache show "$p" >/dev/null 2>&1 && AVAIL="$AVAIL $p"
           done
           sudo apt-get install -y --no-install-recommends $AVAIL
-          make --version | head -1   # 必须是 GNU make >= 4.0
+          make --version | head -1
 
       - name: Restore download cache
         uses: actions/cache@v4
@@ -111,7 +112,6 @@ jobs:
             zwrt-dl-${{ hashFiles('feeds.conf.default') }}-
             zwrt-dl-
 
-      # OpenWrt 的 ccache 默认落在 $(TOPDIR)/.ccache（rules.mk:354）
       - name: Restore ccache
         uses: actions/cache@v4
         with:
@@ -124,18 +124,14 @@ jobs:
         run: |
           set -euo pipefail
 
-          # arm64 主机编不了 dae：feeds 里的 golang-bootstrap 会直接报
-          # "go-bootstrap cannot be installed on linux/arm64"（已实测）。
-          # 提前拦下来，别等两小时才失败。
+          # dae 依赖 golang-bootstrap，它拒绝在 arm64 主机上构建
           arch=$(uname -m)
-          case " $PKGS " in
-            *" dae "*|*" dae-geoip "*|*" dae-geosite "*)
-              if [ "$arch" != "x86_64" ]; then
-                echo "::error::dae 依赖 host Go 引导包，只能在 x86_64 主机上构建（当前 $arch）"
-                exit 1
-              fi
-              ;;
-          esac
+          if [ -f "$CONFIG_FRAGMENT" ] && grep -q '^CONFIG_PACKAGE_dae=y' "$CONFIG_FRAGMENT"; then
+            if [ "$arch" != "x86_64" ]; then
+              echo "::error::dae 依赖 host Go 引导包，只能在 x86_64 主机上构建（当前 $arch）"
+              exit 1
+            fi
+          fi
 
           ./scripts/feeds update -a
           ./scripts/feeds install -a
@@ -146,35 +142,57 @@ jobs:
             echo "CONFIG_TARGET_zte_zx279133=y"
             echo "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y"
             echo "CONFIG_CCACHE=y"
-            for p in $PKGS; do echo "CONFIG_PACKAGE_${p}=y"; done
-            case " $PKGS " in
-              *" dae "*|*" mcfast "*)
-                echo "CONFIG_KERNEL_XDP_SOCKETS=y"
-                echo "CONFIG_KERNEL_BPF_EVENTS=y"
-                echo "CONFIG_KERNEL_DEBUG_INFO=y"
-                echo "# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set"
-                echo "CONFIG_KERNEL_DEBUG_INFO_BTF=y"
-                echo "CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y"
-                ;;
-            esac
           } >> .config
+
+          if [ -f "$CONFIG_FRAGMENT" ]; then
+            echo "::notice::追加定制片段 $CONFIG_FRAGMENT"
+            cat "$CONFIG_FRAGMENT" >> .config
+          else
+            echo "::warning::未找到 $CONFIG_FRAGMENT，只构建机型默认包"
+          fi
+
+          # 片段里若含 dae/mcfast，补内核侧开关（BTF 必须，dae eBPF 依赖 CO-RE）
+          if grep -qE '^CONFIG_PACKAGE_(dae|mcfast)=y' .config; then
+            {
+              echo "CONFIG_KERNEL_XDP_SOCKETS=y"
+              echo "CONFIG_KERNEL_BPF_EVENTS=y"
+              echo "CONFIG_KERNEL_DEBUG_INFO=y"
+              echo "# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set"
+              echo "CONFIG_KERNEL_DEBUG_INFO_BTF=y"
+              echo "CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y"
+            } >> .config
+          fi
 
           make defconfig
 
-          # 关键校验：defconfig 会静默丢弃依赖不满足的包（dae 就踩过这个坑）
+          # 必选包：被 defconfig 丢弃就说明依赖不满足，直接失败
+          REQUIRED="dae luci-app-dae luci-theme-argon fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local"
           fail=0
-          for p in $PKGS; do
+          for p in $REQUIRED; do
             if ! grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
-              echo "::error::CONFIG_PACKAGE_${p} 被 defconfig 丢弃，依赖不满足"
+              echo "::error::必选包 ${p} 被 defconfig 丢弃（依赖不满足）"
               fail=1
             fi
           done
           [ "$fail" = 0 ] || exit 1
 
-          echo "### 配置" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(luci-app-zte|dae|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config >> $GITHUB_STEP_SUMMARY || true
-          echo '```' >> $GITHUB_STEP_SUMMARY
+          # 其余包为 best-effort：列出来便于排查，但不阻断构建
+          dropped=""
+          for p in $(grep -oE '^CONFIG_PACKAGE_[A-Za-z0-9_.+-]+=y' "$CONFIG_FRAGMENT" 2>/dev/null \
+                     | sed 's/^CONFIG_PACKAGE_//; s/=y$//'); do
+            grep -qx "CONFIG_PACKAGE_${p}=y" .config || dropped="$dropped $p"
+          done
+          if [ -n "$dropped" ]; then
+            echo "::warning::以下可选包被 defconfig 丢弃:$dropped"
+          fi
+
+          {
+            echo "### 配置"
+            echo '```'
+            grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(dae|luci-app-dae|luci-theme-argon|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
+            echo '```'
+            [ -n "$dropped" ] && echo "> 可选包丢弃:$dropped"
+          } >> $GITHUB_STEP_SUMMARY
 
       - name: Download sources
         run: make download -j8 || make download -j1 V=s
@@ -189,13 +207,17 @@ jobs:
         run: |
           OUT=bin/targets/zte/zx279133
           [ -d "$OUT" ] || { echo "::error::$OUT 不存在，编译没有产出镜像"; exit 1; }
+          REV="$(tr -d '\n' < "$OUT/version.buildinfo")"
+          echo "REV=${REV}" >> "$GITHUB_ENV"
+          # fwupdate 只认以 -r<count>-<sha>.bin 结尾的资产名，见
+          # package/utils/fwupdate/files/fwupdate.uc 的 release_image()
+          SRC="$OUT/immortalwrt-zte-zx279133-${DEVICE}-squashfs-sysupgrade.bin"
+          cp "$SRC" "$OUT/${DEVICE}-${REV}.bin"
           ls -la "$OUT"
-          # 注意：$OUT 下有一个 packages/ 子目录，直接 sha256sum * 会报
-          # "sha256sum: packages: Is a directory" 并让整个 job 失败（已实测踩过）。
           ( cd "$OUT" && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
               | sort -z | xargs -0 sha256sum > SHA256SUMS.txt )
           {
-            echo "### 固件产物（$DEVICE）"
+            echo "### 固件产物（$DEVICE @ $REV）"
             echo '```'
             cat "$OUT/SHA256SUMS.txt"
             echo '```'
@@ -206,8 +228,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: zwrt-${{ env.DEVICE }}-${{ github.sha }}
-          path: |
-            bin/targets/zte/zx279133/*
+          path: bin/targets/zte/zx279133/*
           if-no-files-found: error
           retention-days: 14
 
@@ -216,11 +237,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="zwrt-${DEVICE}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          OUT=bin/targets/zte/zx279133
+          TAG="zwrt-${DEVICE}-${REV}"
           gh release create "$TAG" \
-            bin/targets/zte/zx279133/* \
-            --title "ZWRT ${DEVICE} ${TAG}" \
-            --notes "Automated build from ${GITHUB_SHA} (device: ${DEVICE})"
+            "$OUT/${DEVICE}-${REV}.bin" \
+            "$OUT/immortalwrt-zte-zx279133-${DEVICE}-initramfs.itb" \
+            "$OUT/SHA256SUMS.txt" \
+            --repo "${{ github.repository }}" \
+            --target "${GITHUB_REF_NAME}" \
+            --title "ZWRT ${DEVICE} ${REV}" \
+            --notes "Automated build: commit ${GITHUB_SHA}, branch ${GITHUB_REF_NAME}, device ${DEVICE}, revision ${REV}. Includes ZWRT kernel plus the cnjn package set, ZTE mesh (zte-mesh) and the Argon theme. fwupdate inside the image points at this repository, and the asset name ${DEVICE}-${REV}.bin matches its revision rule."
 
       - name: Dump failure context
         if: failure()

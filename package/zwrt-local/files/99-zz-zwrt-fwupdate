@@ -1,0 +1,15 @@
+#!/bin/sh
+#
+# 把固件更新源指向本 fork 的 Releases。
+#
+# package/utils/fwupdate/files/fwupdate.config 的默认值是
+#   option repo 'cnjn/immortalwrt'
+# 这是从 cnjn 的树继承来的：不覆盖的话，设备会去查 cnjn 的 release，
+# 既看不到本仓库的固件，版本号也对不上。
+
+[ -f /etc/config/fwupdate ] || exit 0
+
+uci -q set fwupdate.main.repo='AndroidDeals/ZWRT'
+uci -q commit fwupdate
+
+exit 0
