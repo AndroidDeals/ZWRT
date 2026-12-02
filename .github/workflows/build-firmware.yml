@@ -55,6 +55,7 @@ env:
   PKGS: ${{ inputs.packages || 'luci-app-zte-iptv luci-app-fwupdate fwupdate dae mcfast' }}
   JOBS: ${{ inputs.jobs || '4' }}
   GIT_TERMINAL_PROMPT: '0'
+  CCACHE_MAXSIZE: '3G'
 
 jobs:
   build:
@@ -110,9 +111,32 @@ jobs:
             zwrt-dl-${{ hashFiles('feeds.conf.default') }}-
             zwrt-dl-
 
+      # OpenWrt 的 ccache 默认落在 $(TOPDIR)/.ccache（rules.mk:354）
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: zwrt-ccache-${{ github.run_id }}
+          restore-keys: |
+            zwrt-ccache-
+
       - name: Configure
         run: |
           set -euo pipefail
+
+          # arm64 主机编不了 dae：feeds 里的 golang-bootstrap 会直接报
+          # "go-bootstrap cannot be installed on linux/arm64"（已实测）。
+          # 提前拦下来，别等两小时才失败。
+          arch=$(uname -m)
+          case " $PKGS " in
+            *" dae "*|*" dae-geoip "*|*" dae-geosite "*)
+              if [ "$arch" != "x86_64" ]; then
+                echo "::error::dae 依赖 host Go 引导包，只能在 x86_64 主机上构建（当前 $arch）"
+                exit 1
+              fi
+              ;;
+          esac
+
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
@@ -164,8 +188,12 @@ jobs:
         if: success()
         run: |
           OUT=bin/targets/zte/zx279133
+          [ -d "$OUT" ] || { echo "::error::$OUT 不存在，编译没有产出镜像"; exit 1; }
           ls -la "$OUT"
-          (cd "$OUT" && sha256sum * > SHA256SUMS.txt)
+          # 注意：$OUT 下有一个 packages/ 子目录，直接 sha256sum * 会报
+          # "sha256sum: packages: Is a directory" 并让整个 job 失败（已实测踩过）。
+          ( cd "$OUT" && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
+              | sort -z | xargs -0 sha256sum > SHA256SUMS.txt )
           {
             echo "### 固件产物（$DEVICE）"
             echo '```'
