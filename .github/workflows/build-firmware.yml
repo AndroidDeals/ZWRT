@@ -166,7 +166,7 @@ jobs:
           make defconfig
 
           # 必选包：被 defconfig 丢弃就说明依赖不满足，直接失败
-          REQUIRED="dae luci-app-dae luci-theme-argon fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local"
+          REQUIRED="dae luci-app-dae luci-theme-argon fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-prism luci-app-ksmbd"
           fail=0
           for p in $REQUIRED; do
             if ! grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
