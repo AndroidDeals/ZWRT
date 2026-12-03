@@ -16,7 +16,7 @@ name: Sync upstream (fxfall/ZWRT)
 on:
   schedule:
     # 每 4 小时检查一次（UTC 时间）
-    - cron: '23 */4 * * *'
+    - cron: '17 */2 * * *'
   workflow_dispatch:
     inputs:
       build:

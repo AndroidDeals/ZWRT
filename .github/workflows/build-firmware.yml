@@ -71,6 +71,28 @@ jobs:
         with:
           fetch-depth: 0
 
+      # cron 定时同步在 fork 上并不可靠（本仓库的 schedule 记录曾被清空，见
+      # upstream-sync.yml 的注释），所以构建自身也尝试把上游并入工作树，
+      # 保证产物基于最新主线。只改工作树、不推送。
+      - name: Merge upstream (best effort)
+        run: |
+          git remote add upstream https://github.com/fxfall/ZWRT.git 2>/dev/null || true
+          if git fetch --no-tags --depth 200 upstream master; then
+            if git merge-base --is-ancestor upstream/master HEAD; then
+              echo "::notice::分支已包含上游 $(git rev-parse --short upstream/master)"
+            else
+              echo "::notice::并入上游 $(git rev-parse --short upstream/master)"
+              if ! git -c user.name=zwrt-ci -c user.email=zwrt-ci@users.noreply.github.com \
+                     merge --no-ff --no-edit upstream/master; then
+                echo "::warning::上游合并冲突，按当前分支继续构建"
+                git merge --abort || true
+              fi
+            fi
+          else
+            echo "::warning::拉取上游失败，按当前分支继续"
+          fi
+          echo "building from $(git rev-parse --short HEAD)"
+
       - name: Free disk space
         run: |
           df -h /
