@@ -47,6 +47,10 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
+          # 配置了 SYNC_PAT（classic PAT，需 repo + workflow 两个 scope）时优先使用：
+          # 它能推送 .github/workflows/ 下的变更，从而彻底避开
+          # "refusing to allow a GitHub App to ... without `workflows` permission"。
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Compare upstream with fork
         id: cmp
@@ -72,6 +76,8 @@ jobs:
 
       - name: Fast-forward or merge upstream
         if: steps.cmp.outputs.changed == 'true'
+        env:
+          SYNC_PAT: ${{ secrets.SYNC_PAT }}
         run: |
           git config user.name  "zwrt-sync-bot"
           git config user.email "zwrt-sync-bot@users.noreply.github.com"
@@ -89,13 +95,14 @@ jobs:
               exit 1
             fi
           fi
-          # GITHUB_TOKEN 以 GitHub App 身份推送，没有 `workflows` 权限，任何
-          # .github/workflows/ 下的变更都会被拒：
-          #   refusing to allow a GitHub App to create or update workflow
-          #   `.github/workflows/xxx.yml` without `workflows` permission
-          # 所以合并完把 workflow 目录恢复成合并前的样子（上游新增的也一并丢弃），
-          # 这样同步能落地，而本 fork 的 CI 文件保持不变。
-          if [ -d .github/workflows ]; then
+          # GITHUB_TOKEN 以 GitHub App 身份推送，没有 `workflows` 权限，上游改动
+          # .github/workflows/ 下任何文件都会被拒推送。配置了 SYNC_PAT 就没有这个
+          # 限制，此时保留上游的 workflow 变更；没配置时退回旧行为：合并后把
+          # workflow 目录恢复成合并前的样子，保证同步至少能落地。
+          if [ -n "${SYNC_PAT:-}" ]; then
+            echo "::notice::已配置 SYNC_PAT，workflow 变更随上游一并同步"
+          elif [ -d .github/workflows ]; then
+            echo "::warning::未配置 SYNC_PAT，本次丢弃上游的 workflow 变更"
             rm -rf .github/workflows
             git checkout "$PRE" -- .github/workflows 2>/dev/null || true
             git add -A .github/workflows
@@ -111,7 +118,7 @@ jobs:
         if: |
           inputs.build != false && (steps.cmp.outputs.changed == 'true' || inputs.force_build == true)
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
         run: |
           # 必须显式 --repo：checkout 之后 origin 指向的是触发仓库，
           # 但本地开发时 origin 往往还是上游，不指定会 404 到 fxfall/ZWRT 上。
