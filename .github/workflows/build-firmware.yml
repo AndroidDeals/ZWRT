@@ -287,6 +287,7 @@ jobs:
         run: make download -j8 || make download -j1 V=s
 
       - name: Build
+        id: build
         run: |
           set -o pipefail
           make -j"${JOBS}" 2>&1 | tee build.log
@@ -294,32 +295,36 @@ jobs:
       - name: Verify kernel modules
         run: |
           set -euo pipefail
-          LINUX_DIR=$(echo build_dir/target-*/linux-zx279133)
-          [ -d "$LINUX_DIR" ] || { echo "::error::找不到内核构建目录"; exit 1; }
-          echo "检查 $LINUX_DIR 下的板级驱动产物"
+          # 不要猜目录：KERNEL_BUILD_DIR=$(BUILD_DIR)/linux-$(BOARD)_$(SUBTARGET)，
+          # LINUX_DIR 还要再套一层 linux-$(LINUX_VERSION)，写死必然踩空。
+          # 直接按文件名找，改版本号也不会失效。
           fail=0
           for ko in $KOS; do
-            f="$LINUX_DIR/drivers/net/ethernet/zte/$ko"
-            if [ ! -f "$f" ]; then
-              echo "::error::$ko 未生成"
+            f=$(find build_dir -type f -name "$ko" -path '*drivers/net/ethernet/zte/*' | head -1)
+            if [ -z "$f" ]; then
+              echo "::error::$ko 未生成（build_dir 下找不到）"
+              find build_dir -type d -name zte -path '*ethernet*' 2>/dev/null | head -5 || true
               fail=1
               continue
             fi
             sz=$(stat -c %s "$f")
-            # 空壳模块（Kbuild 对未启用符号只产出 this_module 桩）约 3.4KB；
-            # 真实驱动都是几十到几百 KB。
-            if [ "$sz" -lt 20000 ]; then
-              echo "::error::$ko 只有 ${sz}B，是空壳模块（驱动没编进去）"
+            # 空壳模块（Kbuild 对未启用符号只产出 this_module 桩）约 3.4KB。
+            # 实测真实产物：zx279133-lan-conduit.ko ≈ 13KB，rtl8372n.ko ≈ 120KB，
+            # 所以阈值取 8KB —— 放过 13KB 的 lan-conduit，卡住 3.4KB 的桩。
+            if [ "$sz" -lt 8000 ]; then
+              echo "::error::$ko 只有 ${sz}B，是空壳模块（驱动没编进去）: $f"
               fail=1
             else
               nsym=$(nm "$f" | wc -l)
-              echo "OK  $ko  ${sz}B  symbols=${nsym}"
+              echo "OK  $ko  ${sz}B  symbols=${nsym}  ($f)"
             fi
           done
           [ "$fail" = 0 ] || exit 1
 
+      # 校验失败时固件其实已经编好了，产物照样要拿到：这里只取决于 Build
+      # 是否成功，不 depends 校验步骤的结论。
       - name: Collect artifacts
-        if: success()
+        if: steps.build.outcome == 'success'
         run: |
           OUT=bin/targets/zte/zx279133
           [ -d "$OUT" ] || { echo "::error::$OUT 不存在，编译没有产出镜像"; exit 1; }
@@ -340,7 +345,7 @@ jobs:
           } >> $GITHUB_STEP_SUMMARY
 
       - name: Upload firmware
-        if: success()
+        if: steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: zwrt-${{ env.DEVICE }}-${{ github.sha }}
