@@ -12,9 +12,12 @@
 #   * GitHub runner 只有 ~14 GB 空闲磁盘，OpenWrt 要 ~25 GB，必须先清理预装 SDK。
 #   * dae 依赖 host Go 引导包，只能在 x86_64 主机构建（arm64 会报
 #     "go-bootstrap cannot be installed on linux/arm64"），脚本里已提前拦截。
-#   * dae/mcfast 依赖 bpf-headers，会额外构建 llvm-bpf（很慢）。
+#   * dae/mcfast 依赖 bpf-headers，会额外构建 llvm-bpf（很慢）。当前片段已不含两者。
 #   * 只要配置文件里有 dae/mcfast，就自动打开 KERNEL_XDP_SOCKETS + BTF，
 #     并关掉 DEBUG_INFO_REDUCED（否则 BTF 开不起来，dae 的 eBPF 程序降级）。
+#   * 板级网络驱动（rtl8372n / direct-ge / npu-pon）若被 defconfig 静默丢弃，
+#     产物里只会剩下空壳 .ko，装进设备后对应网口全部失效。Configure 步骤
+#     按机型硬校验包名与内核符号，Verify kernel modules 再校验 .ko 实际大小。
 
 name: Build firmware
 
@@ -74,24 +77,31 @@ jobs:
       # cron 定时同步在 fork 上并不可靠（本仓库的 schedule 记录曾被清空，见
       # upstream-sync.yml 的注释），所以构建自身也尝试把上游并入工作树，
       # 保证产物基于最新主线。只改工作树、不推送。
-      - name: Merge upstream (best effort)
+      #
+      # 冲突时必须硬失败：静默跳过会让产物基于一个没人 review 过的混合树，
+      # 排查网口不亮之类的问题时无从下手。上游 SHA 会写进 Release notes。
+      - name: Merge upstream (strict)
         run: |
+          set -euo pipefail
           git remote add upstream https://github.com/fxfall/ZWRT.git 2>/dev/null || true
-          if git fetch --no-tags --depth 200 upstream master; then
-            if git merge-base --is-ancestor upstream/master HEAD; then
-              echo "::notice::分支已包含上游 $(git rev-parse --short upstream/master)"
-            else
-              echo "::notice::并入上游 $(git rev-parse --short upstream/master)"
-              if ! git -c user.name=zwrt-ci -c user.email=zwrt-ci@users.noreply.github.com \
-                     merge --no-ff --no-edit upstream/master; then
-                echo "::warning::上游合并冲突，按当前分支继续构建"
-                git merge --abort || true
-              fi
-            fi
-          else
-            echo "::warning::拉取上游失败，按当前分支继续"
+          if ! git fetch --no-tags upstream master; then
+            echo "::error::拉取上游失败，无法确定构建基线"
+            exit 1
           fi
-          echo "building from $(git rev-parse --short HEAD)"
+          UP=$(git rev-parse --short upstream/master)
+          echo "UPSTREAM=${UP}" >> "$GITHUB_ENV"
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "::notice::分支已包含上游 ${UP}"
+          else
+            echo "::notice::并入上游 ${UP}"
+            if ! git -c user.name=zwrt-ci -c user.email=zwrt-ci@users.noreply.github.com \
+                   merge --no-ff --no-edit upstream/master; then
+              git merge --abort || true
+              echo "::error::上游 ${UP} 与本分支冲突，请先手动解决再构建"
+              exit 1
+            fi
+          fi
+          echo "building from $(git rev-parse --short HEAD) (upstream ${UP})"
 
       - name: Free disk space
         run: |
@@ -187,8 +197,36 @@ jobs:
 
           make defconfig
 
+          # ------------------------------------------------------------------
+          # 板级网络驱动校验
+          #
+          # 这些 kmod 的 KCONFIG（package/kernel/linux/modules/zte.mk）会在
+          # kernel-defaults.mk 里通过 kconfig.pl 覆盖 target 的 config-<ver>。
+          # 一旦依赖链（kmod-dsa → kmod-mdio-devres 等）被 kconfig 静默降级，
+          # 驱动会以 "is not set" 收场，defconfig 再把包丢掉，最终生成
+          # 3.4KB 的空壳 .ko —— 装进固件后对应网口全部失效，而普通包校验
+          # 完全看不出来。所以这里必须按机型硬校验。
+          # ------------------------------------------------------------------
+          case "$DEVICE" in
+            zte_zxslc-sr1010|zte_zxslc-sr1010-max)
+              DRIVERS="kmod-zte-npu kmod-zte-rtl8372n kmod-dsa kmod-mdio-devres"
+              KSYMS="ZTE_ZX279133_ETH ZTE_ZX279133_RTL8372N ZTE_ZX279133_LAN_CONDUIT"
+              KOS="zx279133-rtl8372n.ko zx279133-lan-conduit.ko"
+              ;;
+            star_sg350h|zte_f7005mv3|zte_g7615|zte_g7615av5|zte-xgpon-onu*)
+              DRIVERS="kmod-zte-npu kmod-zte-direct-ge kmod-zte-npu-pon kmod-dsa kmod-mdio-devres"
+              KSYMS="ZTE_ZX279133_ETH ZTE_ZX279133_DIRECT_GE ZTE_ZX279133_PON"
+              KOS="zx279133-ge.ko npu-pon.ko"
+              ;;
+            *)
+              DRIVERS="kmod-zte-npu"
+              KSYMS="ZTE_ZX279133_ETH"
+              KOS=""
+              ;;
+          esac
+
           # 必选包：被 defconfig 丢弃就说明依赖不满足，直接失败
-          REQUIRED="dae luci-app-dae luci-theme-argon fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-prism luci-app-ksmbd"
+          REQUIRED="luci-theme-argon fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-prism luci-app-ksmbd $DRIVERS"
           fail=0
           for p in $REQUIRED; do
             if ! grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
@@ -196,7 +234,18 @@ jobs:
               fail=1
             fi
           done
+
+          # 内核侧符号必须真的打开，否则 Kbuild 只会产出空壳模块
+          for k in $KSYMS; do
+            if ! grep -qE "^CONFIG_${k}=(y|m)$" .config; then
+              echo "::error::内核符号 ${k} 未启用（实际: $(grep -E "^(# )?CONFIG_${k}([= ]|$)" .config | head -1)）"
+              fail=1
+            fi
+          done
           [ "$fail" = 0 ] || exit 1
+
+          echo "::notice::网络驱动校验通过: $DRIVERS"
+          { echo "DRIVERS=${DRIVERS}"; echo "KSYMS=${KSYMS}"; echo "KOS=${KOS}"; } >> "$GITHUB_ENV"
 
           # 其余包为 best-effort：列出来便于排查，但不阻断构建
           dropped=""
@@ -223,6 +272,33 @@ jobs:
         run: |
           set -o pipefail
           make -j"${JOBS}" 2>&1 | tee build.log
+
+      - name: Verify kernel modules
+        run: |
+          set -euo pipefail
+          LINUX_DIR=$(echo build_dir/target-*/linux-zx279133)
+          [ -d "$LINUX_DIR" ] || { echo "::error::找不到内核构建目录"; exit 1; }
+          echo "检查 $LINUX_DIR 下的板级驱动产物"
+          fail=0
+          for ko in $KOS; do
+            f="$LINUX_DIR/drivers/net/ethernet/zte/$ko"
+            if [ ! -f "$f" ]; then
+              echo "::error::$ko 未生成"
+              fail=1
+              continue
+            fi
+            sz=$(stat -c %s "$f")
+            # 空壳模块（Kbuild 对未启用符号只产出 this_module 桩）约 3.4KB；
+            # 真实驱动都是几十到几百 KB。
+            if [ "$sz" -lt 20000 ]; then
+              echo "::error::$ko 只有 ${sz}B，是空壳模块（驱动没编进去）"
+              fail=1
+            else
+              nsym=$(nm "$f" | wc -l)
+              echo "OK  $ko  ${sz}B  symbols=${nsym}"
+            fi
+          done
+          [ "$fail" = 0 ] || exit 1
 
       - name: Collect artifacts
         if: success()
@@ -268,7 +344,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --target "${GITHUB_REF_NAME}" \
             --title "ZWRT ${DEVICE} ${REV}" \
-            --notes "Automated build: commit ${GITHUB_SHA}, branch ${GITHUB_REF_NAME}, device ${DEVICE}, revision ${REV}. Includes ZWRT kernel plus the cnjn package set, ZTE mesh (zte-mesh) and the Argon theme. fwupdate inside the image points at this repository, and the asset name ${DEVICE}-${REV}.bin matches its revision rule."
+            --notes "Automated build: commit ${GITHUB_SHA}, branch ${GITHUB_REF_NAME}, device ${DEVICE}, revision ${REV}, upstream ${UPSTREAM}. Includes ZWRT kernel plus the cnjn package set, ZTE mesh (zte-mesh) and the Argon theme. fwupdate inside the image points at this repository, and the asset name ${DEVICE}-${REV}.bin matches its revision rule."
 
       - name: Dump failure context
         if: failure()
