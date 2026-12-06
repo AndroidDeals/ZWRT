@@ -355,10 +355,16 @@ jobs:
         run: |
           OUT=bin/targets/zte/zx279133
           TAG="zwrt-${DEVICE}-${REV}"
-          gh release create "$TAG" \
-            "$OUT/${DEVICE}-${REV}.bin" \
-            "$OUT/immortalwrt-zte-zx279133-${DEVICE}-initramfs.itb" \
-            "$OUT/SHA256SUMS.txt" \
+          # initramfs 是否生成取决于 CONFIG_TARGET_ROOTFS_INITRAMFS；
+          # 缺失时不要把它塞进 gh release create，否则整条命令会因找不到文件而失败。
+          FILES=("$OUT/${DEVICE}-${REV}.bin" "$OUT/SHA256SUMS.txt")
+          ITB="$OUT/immortalwrt-zte-zx279133-${DEVICE}-initramfs.itb"
+          if [ -f "$ITB" ]; then
+            FILES+=("$ITB")
+          else
+            echo "::warning::未生成 initramfs（CONFIG_TARGET_ROOTFS_INITRAMFS 未开启），仅发布 sysupgrade"
+          fi
+          gh release create "$TAG" "${FILES[@]}" \
             --repo "${{ github.repository }}" \
             --target "${GITHUB_REF_NAME}" \
             --title "ZWRT ${DEVICE} ${REV}" \
