@@ -5,7 +5,7 @@ include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=zte-mt7916-mtwifi
 PKG_VERSION:=7.6.7.3
-PKG_RELEASE:=1
+PKG_RELEASE:=4
 
 PKG_SOURCE:=mt79xx_20250408-705eb4.tar.xz
 PKG_SOURCE_URL:=https://raw.githubusercontent.com/hanwckf/immortalwrt-mt798x/refs/heads/openwrt-21.02/dl
@@ -21,8 +21,8 @@ TAR_CMD=$(HOST_TAR) -C $(1)/ $(TAR_OPTIONS)
 define KernelPackage/zte-mt7916-mtwifi
   SUBMENU:=Wireless Drivers
   TITLE:=MediaTek MT7916 DBDC PCIe mtwifi driver (7.6.7.3, experimental)
-  DEPENDS:=@TARGET_zte @PCI_SUPPORT +zte-mtwifi-support
-  CONFLICTS:=kmod-mt7915e
+  DEPENDS:=@TARGET_zte @PCI_SUPPORT +kmod-zte-npu +zte-mtwifi-support
+  CONFLICTS:=kmod-mt7915e kmod-cfg80211
   KCONFIG:= \
 	CONFIG_CFG80211=m \
 	CONFIG_NL80211_TESTMODE=n \
@@ -39,8 +39,10 @@ define KernelPackage/zte-mt7916-mtwifi
 	CONFIG_WEXT_PROC=y \
 	CONFIG_WEXT_SPY=y \
 	CONFIG_WEXT_PRIV=y
-  FILES:=$(PKG_BUILD_DIR)/mt_wifi_ap/mt_wifi.ko
-  AUTOLOAD:=$(call AutoProbe,mt_wifi)
+  FILES:= \
+	$(LINUX_DIR)/net/wireless/cfg80211.ko \
+	$(PKG_BUILD_DIR)/mt_wifi_ap/mt_wifi.ko
+  AUTOLOAD:=$(call AutoProbe,cfg80211 mt_wifi)
 endef
 
 define KernelPackage/zte-mt7916-mtwifi/description
@@ -74,7 +76,7 @@ MT7916_MAKE_FLAGS := \
 	CONFIG_WIFI_FW_BIN_LOAD=y \
 	CONFIG_DBDC_MODE=y \
 	CONFIG_MULTI_PROFILE_SUPPORT=y \
-	CONFIG_DEFAULT_5G_PROFILE=y \
+	CONFIG_DEFAULT_5G_PROFILE=n \
 	CONFIG_DOT11_N_SUPPORT=y \
 	CONFIG_DOT11_VHT_AC=y \
 	CONFIG_DOT11_HE_AX=y \
@@ -133,7 +135,8 @@ MT7916_MAKE_FLAGS := \
 	CONFIG_WARP_ENABLE=n \
 	CONFIG_WHNAT_SUPPORT=n \
 	CONFIG_WED_HW_RRO_SUPPORT=n \
-	CONFIG_WIFI_PKT_FWD=n
+	CONFIG_WIFI_PKT_FWD=n \
+	CONFIG_ZTE_WOE_OFFLOAD=y
 
 define Build/Compile
 	+$(KERNEL_MAKE) $(PKG_JOBS) \

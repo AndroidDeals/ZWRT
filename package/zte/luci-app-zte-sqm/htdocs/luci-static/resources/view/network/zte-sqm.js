@@ -11,6 +11,8 @@
 'require tools.widgets as widgets';
 
 var CUSTOM_OAF_PATH = '/etc/sqm-npu/custom_oaf.cfg';
+var OAF_DB_PATH = '/etc/sqm-npu/oaf.db';
+var OAF_DB_STAGE_PATH = '/tmp/sqm-npu-oaf.db.upload';
 
 var callUciCommit = rpc.declare({
 	object: 'uci',
@@ -226,6 +228,104 @@ function svgEl(tag, attrs, children) {
 	return el;
 }
 
+function dbIconSvg(size) {
+	var s = size || 14;
+	return svgEl('svg', {
+		'width': s,
+		'height': s,
+		'viewBox': '0 0 16 16',
+		'fill': 'none',
+		'stroke': 'currentColor',
+		'stroke-width': '1.4',
+		'stroke-linecap': 'round',
+		'stroke-linejoin': 'round',
+		'aria-hidden': 'true',
+		'style': 'flex-shrink:0;display:inline-block;vertical-align:middle;'
+	}, [
+		svgEl('ellipse', { 'cx': '8', 'cy': '3.5', 'rx': '5.5', 'ry': '2' }),
+		svgEl('path', { 'd': 'M2.5 3.5v9c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2v-9' }),
+		svgEl('path', { 'd': 'M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2' })
+	]);
+}
+
+function isUploadCancelled(err) {
+	if (!err) return true;
+	var msg = String(err.message || err);
+	return msg === 'null' || /cancel/i.test(msg);
+}
+
+function describeOafDb(cfg) {
+	var present = !!cfg.oaf_db_present;
+	var valid = present && (cfg.oaf_db_valid !== false);
+	var enabled = cfg.oaf_db_enabled !== false;
+	var ver = Number(cfg.oaf_db_ver) || 0;
+	var size = Number(cfg.oaf_db_size) || 0;
+	var apps = Number(cfg.oaf_db_apps) || 0;
+	var domains = Number(cfg.oaf_db_domains) || 0;
+	var sigs = Number(cfg.oaf_db_sigs) || 0;
+	var rules = domains + sigs;
+	var verLabel = ver ? ('ZOAF v' + ver) : 'ZOAF';
+	var info = {
+		present: present,
+		valid: valid,
+		enabled: enabled,
+		ver: ver,
+		size: size,
+		apps: apps,
+		domains: domains,
+		sigs: sigs,
+		rules: rules
+	};
+
+	if (!present) {
+		info.pillCls = 'zsqm-pill-off';
+		info.boxCls = '';
+		info.tagCls = 'zsqm-tag-neutral';
+		info.tagText = '未安装';
+		info.shortText = 'oaf.db · 未安装';
+		info.kpiText = 'oaf.db 未安装';
+		info.detailText = '未检测到外部编译规则库 /etc/sqm-npu/oaf.db；可点击「上传 oaf.db」导入 ZOAF v2 规则包，或在下方编写 custom_oaf.cfg。';
+	} else if (!valid) {
+		info.pillCls = 'zsqm-pill-warn';
+		info.boxCls = 'is-err';
+		info.tagCls = 'zsqm-tag-err';
+		info.tagText = '校验失败';
+		info.shortText = 'oaf.db · 格式异常';
+		info.kpiText = 'oaf.db 校验失败 (' + fmtBytes(size) + ')';
+		info.detailText = '文件存在（' + fmtBytes(size) + '），但 ZOAF 头部或 CRC32 校验未通过，请重新上传合法 oaf.db 或点击移除。';
+	} else if (!enabled) {
+		info.pillCls = 'zsqm-pill-warn';
+		info.boxCls = 'is-warn';
+		info.tagCls = 'zsqm-tag-warn';
+		info.tagText = verLabel + ' · 已禁用';
+		info.shortText = 'oaf.db · 已禁用 (' + fmtBytes(size) + ')';
+		info.kpiText = 'oaf.db 已禁用 · ' + fmtBytes(size);
+		info.detailText = verLabel + ' · ' + fmtBytes(size) + ' · ' + apps + ' 应用 / ' + domains + ' 域名 / ' + sigs + ' 特征（已在高级参数中关闭加载）。';
+	} else {
+		info.pillCls = 'zsqm-pill-ok';
+		info.boxCls = 'is-ok';
+		info.tagCls = 'zsqm-tag-ok';
+		info.tagText = verLabel + ' · 已就绪';
+		info.shortText = 'oaf.db · ' + (apps ? (apps + ' 应用') : (rules + ' 规则')) + ' (' + fmtBytes(size) + ')';
+		info.kpiText = 'oaf.db ' + verLabel + ' · ' + fmtBytes(size) + ' (' + apps + ' 应用/' + rules + ' 规则)';
+		info.detailText = verLabel + ' · 体积 ' + fmtBytes(size) + ' · 收录 ' + apps + ' 款应用 · ' + domains + ' 条域名规则 · ' + sigs + ' 条七层特征（升级保留）。';
+	}
+	return info;
+}
+
+function describeDsBtStatus(cfg, queueSplit) {
+	if (!queueSplit) return '';
+	var mode = Number(cfg.ds_bt_mode);
+	var lvl = Number(cfg.hi_prio_level) || 0;
+	if (mode === 0) return '下行压制：仅 DWRR';
+	if (mode === 2) return '下行压制：BT 软队列';
+	if (mode === 1) {
+		return '下行压制：恒定 PLCR' + (cfg.ds_bt_rate_kbps ? (' (BT ' + fmtKbps(cfg.ds_bt_rate_kbps) + ')') : '');
+	}
+	var stageText = lvl >= 2 ? '重度压制 Q7+Q6' : (lvl === 1 ? '轻度压制 Q7' : '闲时满速');
+	return '下行压制：三阶智能 · ' + stageText;
+}
+
 var STYLESHEET = (function() {
 	var lightTokens = [
 		'color-scheme:light;',
@@ -335,6 +435,16 @@ var STYLESHEET = (function() {
 		'.zsqm-pill-ok { background:var(--zsqm-ok-bg); color:var(--zsqm-ok-fg); border:1px solid var(--zsqm-ok-border); }',
 		'.zsqm-pill-warn { background:var(--zsqm-warn-bg); color:var(--zsqm-warn-fg); border:1px solid var(--zsqm-warn-border); }',
 		'.zsqm-pill-off { background:var(--zsqm-neutral-bg); color:var(--zsqm-neutral-fg); border:1px solid var(--zsqm-neutral-border); }',
+		'.zsqm-pill-click { cursor:pointer; transition:opacity .15s ease, transform .12s ease; }',
+		'.zsqm-pill-click:hover { opacity:0.86; transform:translateY(-1px); }',
+		'.zsqm-db-card { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; border-radius:10px; background:var(--zsqm-surface-alt); border:1px solid var(--zsqm-border); margin-bottom:12px; }',
+		'.zsqm-db-card-main { display:flex; align-items:center; gap:12px; min-width:0; flex:1 1 280px; }',
+		'.zsqm-db-icon-box { width:40px; height:40px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; border:1px solid var(--zsqm-border); background:var(--zsqm-surface); color:var(--zsqm-text-muted); }',
+		'.zsqm-db-icon-box.is-ok { background:var(--zsqm-ok-bg); border-color:var(--zsqm-ok-border); color:var(--zsqm-ok-fg); }',
+		'.zsqm-db-icon-box.is-warn { background:var(--zsqm-warn-bg); border-color:var(--zsqm-warn-border); color:var(--zsqm-warn-fg); }',
+		'.zsqm-db-icon-box.is-err { background:var(--zsqm-err-bg); border-color:var(--zsqm-err-border); color:var(--zsqm-err-fg); }',
+		'.zsqm-btn-icon { display:inline-flex !important; align-items:center; gap:5px; }',
+		'.zsqm-inline-meta { display:inline-flex; align-items:center; gap:4px; vertical-align:middle; }',
 		'.zsqm-nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr)); gap:10px; margin-bottom:16px; }',
 		'.zsqm-tab { cursor:pointer; padding:12px 14px; border-radius:12px; background:var(--zsqm-surface); color:var(--zsqm-text); border:1.5px solid var(--zsqm-border); transition:all 0.16s ease; display:flex; flex-direction:column; gap:4px; }',
 		'.zsqm-tab:hover { background:var(--zsqm-surface-hover); color:var(--zsqm-text); border-color:var(--zsqm-accent-border); transform:translateY(-1px); }',
@@ -560,7 +670,7 @@ return view.extend({
 				ul = rate;
 			} else if (ifn.indexOf('lan') === 0) {
 				dl = rate;
-			} else if (ifn === 'eth0' && (hasPon || (wanPhys && wanPhys !== 'eth0'))) {
+			} else if (ifn !== 'detached' && (hasPon || (wanPhys && wanPhys !== ifn))) {
 				eth0Fallback = rate;
 			} else if (!wanPhys && !ul) {
 				ul = rate;
@@ -762,28 +872,33 @@ return view.extend({
 		var ms = self.lastMacSnap || {};
 		var hwSqm = (st.experimental_sqm === 'Y');
 		var enabled = hwSqm || !!cfg.enabled;
+		var queueSplit = enabled && !!cfg.queue_split;
+		var totalOaf = (Number(cfg.domain_rules) || 0) + (Number(cfg.sig_rules) || 0);
+		var isBalanced = String(cfg.profile || uci.get('sqm-npu', 'wan', 'profile') || 'smart') === 'balanced';
+		var dbInfo = describeOafDb(cfg);
 		var uciEn = uci.get('sqm-npu', 'wan', 'enabled') === '1';
-
-		var hiMap = [
-			{ text: '闲时全队列 100% 满速', cls: 'zsqm-pill-ok' },
-			{ text: '轻度前台 · Q5/Q6 满速仅压 Q7', cls: 'zsqm-pill-ok' },
-			{ text: '重度前台 · Q6/Q7 智能让路护航', cls: 'zsqm-pill-warn' }
-		];
-		var hiInfo = hiMap[Number(cfg.hi_prio_level) || 0] || hiMap[0];
 		var activeRules = (ms.rules || []).filter(function(r) { return !!r.active; }).length;
+		var modeText = !enabled
+			? '未启用 · 八队列均匀直通 (4096 B)'
+			: (queueSplit
+				? ('OAF 队列划分生效 · ' + totalOaf + ' 条规则')
+				: (isBalanced
+					? '均衡直通模式 · 八队列 4096 B'
+					: '均匀八队列 DWRR · 待加载 OAF 规则'));
+		var modeCls = !enabled ? 'zsqm-pill-off' : (queueSplit ? 'zsqm-pill-ok' : 'zsqm-pill-warn');
 
 		var tabs = [
 			{
 				id: 'overview',
 				title: '1 · 流控总览',
-				badge: enabled ? '运行中' : '已停用',
-				meta: enabled ? ('硬件 DPI · ' + hiInfo.text) : '在下方开启 NPU 硬件流控'
+				badge: enabled ? (queueSplit ? '队列已划分' : (isBalanced ? '均衡直通' : '均匀队列')) : '已停用',
+				meta: enabled ? modeText : '在下方开启 NPU 硬件流控'
 			},
 			{
 				id: 'behavior',
 				title: '2 · 终端行为画像',
 				badge: ((ms.clients || []).length) + ' 台',
-				meta: '中文分类饼图 · 24h 时段统计'
+				meta: '应用流量饼图 · 24h 时段统计'
 			},
 			{
 				id: 'schedule',
@@ -794,8 +909,10 @@ return view.extend({
 			{
 				id: 'rules',
 				title: '4 · 应用规则中心',
-				badge: (Number(cfg.custom_oaf_lines) || 0) + ' 扩展项',
-				meta: '特征优先匹配 · 导入/粘贴 .cfg'
+				badge: totalOaf + ' 条规则',
+				meta: dbInfo.present ? (dbInfo.shortText + ' · 自定义 .cfg') : '外部 oaf.db · 自定义 .cfg',
+				hasDbIcon: true,
+				dbOk: dbInfo.present && dbInfo.valid && dbInfo.enabled
 			},
 			{
 				id: 'flows',
@@ -810,8 +927,19 @@ return view.extend({
 				E('div', { 'class': 'zsqm-hero-title' }, [
 					E('span', {}, 'ZTE NPU 智能流控引擎'),
 					E('span', { 'class': 'zsqm-pill ' + (enabled ? 'zsqm-pill-ok' : (uciEn ? 'zsqm-pill-warn' : 'zsqm-pill-off')) },
-						enabled ? ('NPU 硬件加速运行中 · ' + (cfg.wan_dev || 'auto')) : (uciEn ? _('Pending Apply / Rolled Back') : _('Disabled'))),
-					enabled ? E('span', { 'class': 'zsqm-pill ' + hiInfo.cls }, hiInfo.text) : ''
+						enabled ? ('NPU 流控运行中 · ' + (cfg.wan_dev || 'auto')) : (uciEn ? _('Pending Apply / Rolled Back') : _('Disabled'))),
+					E('span', { 'class': 'zsqm-pill ' + modeCls }, modeText),
+					E('span', {
+						'class': 'zsqm-pill zsqm-pill-click ' + dbInfo.pillCls,
+						'title': dbInfo.detailText + '（点击跳转应用规则中心）',
+						'click': function() {
+							self.activePanel = 'rules';
+							self.refreshActiveView();
+						}
+					}, [
+						dbIconSvg(13),
+						E('span', {}, dbInfo.shortText)
+					])
 				]),
 				E('div', { 'class': 'zsqm-btn-row' }, [
 					ar && ar.running ? E('span', { 'class': 'zsqm-pill zsqm-pill-ok' },
@@ -842,7 +970,12 @@ return view.extend({
 						E('span', {}, t.title),
 						E('span', { 'class': 'zsqm-text-accent', 'style': 'font-size:11px;font-weight:600;' }, t.badge)
 					]),
-					E('div', { 'class': 'zsqm-tab-meta' }, t.meta)
+					E('div', { 'class': 'zsqm-tab-meta' }, t.hasDbIcon ? [
+						E('span', { 'class': 'zsqm-inline-meta ' + (t.dbOk ? 'zsqm-text-ok' : '') }, [
+							dbIconSvg(12),
+							E('span', {}, t.meta)
+						])
+					] : t.meta)
 				]);
 			}))
 		]);
@@ -857,67 +990,84 @@ return view.extend({
 		var qs = Array.isArray(st.queues) ? st.queues : [];
 		var ms = self.lastMacSnap || {};
 		var rates = self.resolveShaperRates(st);
-
-		var hiDesc = [
-			'前排 Q0–Q4 空闲：Q5/Q6/Q7 全部放开 100% 满速借用带宽',
-			'轻度前台交互：Q5/Q6（Steam/网盘/HTTP）保持满速，仅压制 Q7 P2P',
-			'重度前台游戏/会议：Q6 与 Q7 同时启用硬件 PLCR 护航零卡顿'
-		][Number(cfg.hi_prio_level) || 0];
+		var hwSqm = (st.experimental_sqm === 'Y');
+		var enabled = hwSqm || !!cfg.enabled;
+		var queueSplit = enabled && !!cfg.queue_split;
+		var totalOaf = (Number(cfg.domain_rules) || 0) + (Number(cfg.sig_rules) || 0);
 
 		var totalBytes = 0;
 		qs.forEach(function(q) { totalBytes += Number(q.bytes) || 0; });
 
 		var weightsStr = uci.get('sqm-npu', 'wan', 'wan_weights') || '245760 65536 65536 16384 16384 16384 4096 1536';
-		var uciWeights = weightsStr.trim().split(/\s+/).map(function(x) { return parseInt(x, 10) || 16384; });
+		var uciWeights = Array.isArray(cfg.uci_weights) && cfg.uci_weights.length === 8
+			? cfg.uci_weights.map(function(x) { return Number(x) || 16384; })
+			: weightsStr.trim().split(/\s+/).map(function(x) { return parseInt(x, 10) || 16384; });
 		while (uciWeights.length < 8) uciWeights.push(16384);
 		var curWeights = [];
+		var presetBasis = [];
 		for (var wi = 0; wi < 8; wi++) {
 			var draftW = self.weightDraft ? parseInt(self.weightDraft[wi], 10) : 0;
 			var liveW = (qs[wi] && Number(qs[wi].weight) > 0) ? Number(qs[wi].weight) : 0;
-			curWeights.push(draftW > 0 ? draftW : (liveW > 0 ? liveW : uciWeights[wi]));
+			curWeights.push(draftW > 0 ? draftW : (queueSplit && liveW > 0 ? liveW : 4096));
+			presetBasis.push(draftW > 0 ? draftW : (queueSplit && liveW > 0 ? liveW : uciWeights[wi]));
 		}
-		var activePresetId = matchWeightPreset(curWeights, Boolean(cfg.strict_q0));
+		var activePresetId = matchWeightPreset(presetBasis, Boolean(cfg.strict_q0));
 
 		var appHits = Array.isArray(st.app_hits) ? st.app_hits : [];
-		var btHits = (Number(cnt.dpi_bt_handshake) || 0) + (Number(cnt.dpi_bt_dht) || 0) +
-			     (Number(cnt.dpi_bt_tracker) || 0) + (Number(cnt.dpi_utp) || 0);
+		var dbInfo = describeOafDb(cfg);
+		var isBalanced = String(cfg.profile || uci.get('sqm-npu', 'wan', 'profile') || 'smart') === 'balanced';
+		var dsBtText = describeDsBtStatus(cfg, queueSplit);
 
 		return E('div', {}, [
 			E('div', { 'class': 'zsqm-kpis' }, [
 				E('div', { 'class': 'zsqm-card' }, [
-					E('div', { 'class': 'zsqm-kpi-lbl' }, 'NPU 硬件 DPI 引擎'),
-					E('div', { 'class': 'zsqm-kpi-val' }, fmtCompactNum(cfg.port_hw_hits || cnt.hw_port_hints || 0) + ' 次硬件预分类'),
+					E('div', { 'class': 'zsqm-kpi-lbl' }, '队列调度状态'),
+					E('div', { 'class': 'zsqm-kpi-val' },
+						queueSplit ? 'OAF 队列划分生效' : (isBalanced && enabled ? '均衡直通 (4096 B)' : '八队列均匀 (4096 B)')),
 					E('div', { 'class': 'zsqm-kpi-foot' },
-						'硬件流控预分类 · PLCR 桶 ' + (cfg.cap_buckets || 0) + '/' + (cfg.cap_buckets_max || 2028))
+						!enabled
+							? '未启动流控：五元组哈希均匀分布至 Q0–Q7'
+							: (queueSplit
+								? ((dsBtText ? (dsBtText + ' · ') : '') + 'PLCR 桶 ' + (cfg.cap_buckets || 0) + '/' + (cfg.cap_buckets_max || 2028))
+								: (isBalanced
+									? '已手动切换为均衡直通模式（规则库保留在磁盘，切回智能优先即可恢复划分）'
+									: '未加载 OAF 规则：保持均匀八队列，仅总带宽/主机限速生效')))
 				]),
 				E('div', { 'class': 'zsqm-card' }, [
-					E('div', { 'class': 'zsqm-kpi-lbl' }, 'Q5–Q7 三阶智能竞速让路'),
-					E('div', { 'class': 'zsqm-kpi-val' },
-						['闲时满速借用', '轻载仅压 Q7', '重载双向护航'][Number(cfg.hi_prio_level) || 0]),
-					E('div', { 'class': 'zsqm-kpi-foot' }, hiDesc)
+					E('div', { 'class': 'zsqm-kpi-lbl' }, '零内置规则 · 外部 OAF 引擎'),
+					E('div', { 'class': 'zsqm-kpi-val' }, totalOaf + ' 条活动规则'),
+					E('div', { 'class': 'zsqm-kpi-foot' }, [
+						E('span', {
+							'class': 'zsqm-inline-meta ' + (dbInfo.present && dbInfo.valid && dbInfo.enabled ? 'zsqm-text-ok' : (dbInfo.present && !dbInfo.valid ? 'zsqm-text-err' : ''))
+						}, [
+							dbIconSvg(13),
+							E('span', {}, dbInfo.kpiText)
+						]),
+						E('span', {}, ' · 自定义 ' + (cfg.custom_oaf_lines || 0) + ' 行')
+					])
 				]),
 				E('div', { 'class': 'zsqm-card' }, [
 					E('div', { 'class': 'zsqm-kpi-lbl' }, '上下行硬件整形带宽'),
 					E('div', { 'class': 'zsqm-kpi-val' },
-						rates.active ? ('↑ ' + fmtKbps(rates.ul) + ' · ↓ ' + fmtKbps(rates.dl)) : '未启用 (硬件直通)'),
+						rates.active ? ('↑ ' + fmtKbps(rates.ul) + ' · ↓ ' + fmtKbps(rates.dl)) : '未启用 (硬件线速)'),
 					E('div', { 'class': 'zsqm-kpi-foot' },
 						ar && ar.running
 							? ('Autorate [' + (ar.state || 'hold') + '] · RTT ' + (Number(ar.rtt_ms) || 0).toFixed(1) + ' ms')
-							: ('接口 ' + (cfg.wan_phys ? (cfg.wan_dev + ' (' + cfg.wan_phys + ')') : (cfg.wan_dev || '自动探测')) +
-							   ' · 纯 ACK 降级 ' + fmtCompactNum(cnt.demotions_ack || 0)))
+							: ('接口 ' + (cfg.wan_phys ? (cfg.wan_dev + ' (' + cfg.wan_phys + ((cfg.wan_is_usb || /^usb/.test(cfg.wan_phys)) ? ' · 1Gbps 硬件环回' : '') + ')') : (cfg.wan_dev || '自动探测'))))
 				]),
 				E('div', { 'class': 'zsqm-card' }, [
-					E('div', { 'class': 'zsqm-kpi-lbl' }, '规则引擎与终端管控'),
+					E('div', { 'class': 'zsqm-kpi-lbl' }, '硬件令牌桶与终端管控'),
 					E('div', { 'class': 'zsqm-kpi-val' },
-						((Number(cfg.domain_rules) || 0) + (Number(cfg.sig_rules) || 0)) + ' 条特征规则'),
+						((st.host_limits || []).length + (st.app_limits || []).length) + ' 条硬件限速'),
 					E('div', { 'class': 'zsqm-kpi-foot' },
-						'扩展特征 ' + (cfg.custom_oaf_lines || 0) + ' 行 · 应用限速 ' + ((st.app_limits || []).length) + ' 条 · 在线终端 ' + ((ms.clients || []).length) + ' 台')
+						'主机限速 ' + ((st.host_limits || []).length) + ' 条 · 应用限速 ' + ((st.app_limits || []).length) + ' 条 · 在线终端 ' + ((ms.clients || []).length) + ' 台')
 				])
 			]),
 
 			E('div', { 'class': 'zsqm-card', 'style': 'margin-bottom:14px;' }, [
 				E('div', { 'class': 'zsqm-sec-hd' }, [
-					E('div', { 'class': 'zsqm-sec-title' }, 'Q0–Q7 硬件队列实时负载与无损权重热调'),
+					E('div', { 'class': 'zsqm-sec-title' },
+						queueSplit ? 'Q0–Q7 硬件队列实时负载与无损权重热调' : 'Q0–Q7 硬件队列实时负载（当前为均匀 4096 B 队列）'),
 					E('div', { 'class': 'zsqm-btn-row' }, WEIGHT_PRESETS.map(function(pr) {
 						var isActive = (activePresetId === pr.id);
 						return E('button', {
@@ -944,7 +1094,7 @@ return view.extend({
 					var qd = qs[idx] || { flows: 0, pkts: 0, bytes: 0, weight: curWeights[idx] };
 					var b = Number(qd.bytes) || 0;
 					var pct = totalBytes > 0 ? Math.min(100, (b * 100) / totalBytes) : 0;
-					var isSp = (idx === 0 && cfg.strict_q0);
+					var isSp = queueSplit && (idx === 0 && cfg.strict_q0);
 					return E('div', { 'class': 'zsqm-qrow' }, [
 						E('div', { 'style': 'display:flex;align-items:center;gap:7px;font-weight:600;' }, [
 							E('span', { 'style': 'width:9px;height:9px;border-radius:50%;background:' + qm.color + ';display:inline-block;' }),
@@ -961,17 +1111,16 @@ return view.extend({
 						E('div', { 'style': 'text-align:right;font-variant-numeric:tabular-nums;' },
 							fmtBytes(b) + ' (' + (Number(pct) || 0).toFixed(0) + '%)'),
 						E('div', { 'class': 'zsqm-muted', 'style': 'text-align:right;font-size:11.5px;' },
-							isSp ? 'SP 绝对优先' : ('量子 ' + (curWeights[idx] || 16384)))
+							!queueSplit ? '均匀 4096 B' : (isSp ? 'SP 绝对优先' : ('量子 ' + (curWeights[idx] || 16384))))
 					]);
 				}))
 			]),
 
 			E('div', { 'class': 'zsqm-card' }, [
 				E('div', { 'class': 'zsqm-sec-hd' }, [
-					E('div', { 'class': 'zsqm-sec-title' }, '实时识别命中排行（分类 · 中文应用名称）'),
+					E('div', { 'class': 'zsqm-sec-title' }, '实时 OAF 规则识别命中排行（分类 · 中文应用名称）'),
 					E('span', { 'class': 'zsqm-muted' },
-						'SNI 域名 ' + (cnt.dpi_sni || 0) + ' · 七层特征 ' + (cnt.dpi_sig || 0) +
-						' · 防 BT 识别 ' + btHits + ' · 包率熔断 ' + (cnt.demotions_pps || 0))
+						'域名匹配 ' + (cnt.dpi_sni || 0) + ' · 七层特征匹配 ' + (cnt.dpi_sig || 0))
 				]),
 				appHits.length ? E('div', { 'class': 'zsqm-chips' }, appHits.slice(0, 24).map(function(ah) {
 					var cleanNm = cleanAppLabel(ah.name || '其他流量 · 未归类流量');
@@ -987,7 +1136,10 @@ return view.extend({
 						E('span', { 'class': 'zsqm-text-accent', 'style': 'font-weight:600;' }, 'Q' + (ah.queue || 0)),
 						E('span', { 'class': 'zsqm-muted' }, fmtCompactNum(ah.hits || 0) + ' 流')
 					]);
-				})) : E('div', { 'class': 'zsqm-muted' }, '当前暂无应用命中记录，产生业务流量后将在此实时显示中文应用分类（点击任意应用芯片可直接设置硬件限速）。')
+				})) : E('div', { 'class': 'zsqm-muted' },
+					queueSplit
+						? '当前暂无应用命中记录，产生匹配 OAF 规则的业务流量后将在此实时显示。'
+						: '当前未加载 OAF 规则或未启动流控（零内置规则模式，所有流量按五元组均匀散列至 Q0–Q7）。')
 			])
 		]);
 	},
@@ -2645,11 +2797,28 @@ return view.extend({
 		var self = this;
 		var st = self.lastStatus || {};
 		var cfg = st.config || {};
+		var dbInfo = describeOafDb(cfg);
+		var dbPresent = dbInfo.present;
+		var uciEnabled = uci.get('sqm-npu', 'wan', 'enabled') === '1';
+		var uciBalanced = String(uci.get('sqm-npu', 'wan', 'profile') || cfg.profile || 'smart') === 'balanced';
+
+		var clearLegacyOafKeys = function() {
+			var dirty = false;
+			if (uci.get('sqm-npu', 'wan', 'oaf_mode') != null) {
+				uci.unset('sqm-npu', 'wan', 'oaf_mode');
+				dirty = true;
+			}
+			if (uci.get('sqm-npu', 'wan', 'enable_oaf_sigs') != null) {
+				uci.unset('sqm-npu', 'wan', 'enable_oaf_sigs');
+				dirty = true;
+			}
+			return dirty;
+		};
 
 		var ta = E('textarea', {
 			'class': 'zsqm-textarea',
 			'spellcheck': 'false',
-			'placeholder': '# 示例：\n#class 游戏对战 @game\n5001 自建联机服:[udp;;8211;;;] @game\ndomain bilivideo.com q2 影音流媒·哔哩高速专线'
+			'placeholder': '# 零内置规则架构：仅当启动流控、处于智能优先模式且至少加载 1 条 OAF 规则时划分队列\n# 应用 ID 1–49999 全段开放自定义：\n#class 游戏对战 @game\n101 自建联机服:[udp;;8211;;;] @game\ndomain bilivideo.com q2 影音流媒·哔哩高速专线'
 		});
 		ta.value = customTextRef.value || '';
 
@@ -2686,14 +2855,72 @@ return view.extend({
 			customTextRef.value = ta.value;
 		};
 
+		var dbUploadToast = !uciEnabled
+			? 'oaf.db 已通过 ZOAF 校验并安装至 /etc/sqm-npu/oaf.db（当前 SQM 未启用，请在「流控总览 → 基础设置」开启 SQM 并保存应用以激活队列划分）。'
+			: (uciBalanced
+				? 'oaf.db 已通过 ZOAF 校验并安装至 /etc/sqm-npu/oaf.db（当前为均衡直通模式，切回「智能队列优先」即可激活 Q0–Q7 划分）。'
+				: 'oaf.db 已通过 ZOAF 校验并原子安装，硬件规则与 Q0–Q7 队列划分已热同步。');
+
+		var cfgReloadToast = !uciEnabled
+			? '已保存 custom_oaf.cfg（当前 SQM 未启用，请在「流控总览 → 基础设置」开启 SQM 并保存应用以激活队列划分）。'
+			: (uciBalanced
+				? '已保存 custom_oaf.cfg（当前为均衡直通模式，切回「智能队列优先」即可激活 Q0–Q7 划分）。'
+				: '已保存 custom_oaf.cfg 并同步硬件队列划分与规则表。');
+
 		return E('div', { 'class': 'zsqm-card' }, [
 			fileInput,
-			E('div', { 'class': 'zsqm-sec-hd' }, [
+			E('div', { 'class': 'zsqm-db-card' }, [
+				E('div', { 'class': 'zsqm-db-card-main' }, [
+					E('div', { 'class': 'zsqm-db-icon-box ' + dbInfo.boxCls }, [
+						dbIconSvg(20)
+					]),
+					E('div', { 'style': 'min-width:0;' }, [
+						E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:3px;' }, [
+							E('span', { 'style': 'font-size:13.5px;font-weight:700;' }, '外部编译规则库 (oaf.db)'),
+							E('span', { 'class': 'zsqm-tag ' + dbInfo.tagCls }, dbInfo.tagText),
+							E('code', { 'style': 'font-size:11.5px;opacity:0.8;' }, OAF_DB_PATH)
+						]),
+						E('div', { 'class': 'zsqm-muted' }, dbInfo.detailText)
+					])
+				]),
+				E('div', { 'class': 'zsqm-btn-row' }, [
+					E('button', {
+						'class': 'cbi-button cbi-button-action zsqm-btn-icon',
+						'click': function(ev) {
+							return ui.uploadFile(OAF_DB_STAGE_PATH, ev.target).then(function() {
+								var needCommit = clearLegacyOafKeys();
+								var curDb = uci.get('sqm-npu', 'wan', 'enable_oaf_db');
+								if (curDb !== '1') {
+									self.syncFormMapField('enable_oaf_db', '1', true);
+									needCommit = true;
+								}
+								return needCommit ? self.commitSqmUci() : null;
+							}).then(function() {
+								return self.runCtlAndRefresh(['oaf-install', OAF_DB_STAGE_PATH], dbUploadToast);
+							}).catch(function(err) {
+								if (!isUploadCancelled(err))
+									ui.addNotification(null, E('p', {}, ['上传 oaf.db 失败：' + (err.message || String(err))]), 'danger');
+							});
+						}
+					}, [dbIconSvg(13), E('span', {}, dbPresent ? '替换 oaf.db' : '上传 oaf.db')]),
+					dbPresent ? E('button', {
+						'class': 'cbi-button cbi-button-remove',
+						'click': function() {
+							return fs.remove(OAF_DB_PATH).then(function() {
+								return self.runCtlAndRefresh(['oaf-reload'], '已移除外部 oaf.db 并重新计算队列划分状态。');
+							}).catch(function(err) {
+								ui.addNotification(null, E('p', {}, ['移除 oaf.db 失败：' + (err && err.message ? err.message : String(err))]), 'danger');
+							});
+						}
+					}, '移除 oaf.db') : ''
+				])
+			]),
+			E('div', { 'class': 'zsqm-sec-hd', 'style': 'margin-bottom:10px;' }, [
 				E('div', {}, [
-					E('div', { 'class': 'zsqm-sec-title' }, '扩展 OAF 应用特征规则库（优先匹配并覆盖默认规则与硬件端口预识别）'),
+					E('div', { 'class': 'zsqm-sec-title' }, '自定义文本规则 (/etc/sqm-npu/custom_oaf.cfg)'),
 					E('div', { 'class': 'zsqm-muted' },
-						'优先级：扩展特征规则 > 内置 ZOAF v2 中文库 > NPU 硬件预分类。匹配结果按「分类 · 中文应用名称」展示，当前已载入 ' +
-						(cfg.domain_rules || 0) + ' 条域名 + ' + (cfg.sig_rules || 0) + ' 条七层特征。')
+						'零内置规则模式：固件不再内置任何默认应用/端口/协议特征。当前已载入内核 ' +
+						(cfg.domain_rules || 0) + ' 条域名 + ' + (cfg.sig_rules || 0) + ' 条七层特征（custom_oaf.cfg 优先级高于 oaf.db）。')
 				]),
 				E('div', { 'class': 'zsqm-btn-row' }, [
 					E('button', {
@@ -2722,12 +2949,14 @@ return view.extend({
 							var body = (ta.value || '').replace(/\r\n/g, '\n');
 							if (body && !body.endsWith('\n')) body += '\n';
 							return fs.write(CUSTOM_OAF_PATH, body).then(function() {
+								var needCommit = clearLegacyOafKeys();
 								if (uci.get('sqm-npu', 'wan', 'enable_custom_oaf') !== '1') {
 									self.syncFormMapField('enable_custom_oaf', '1', true);
-									return self.commitSqmUci();
+									needCommit = true;
 								}
+								return needCommit ? self.commitSqmUci() : null;
 							}).then(function() {
-								return self.runCtlAndRefresh(['oaf-reload'], '已保存 custom_oaf.cfg 并完成内核与 dnsmasq 无损热重载。');
+								return self.runCtlAndRefresh(['oaf-reload'], cfgReloadToast);
 							}).catch(function(err) {
 								ui.addNotification(null, E('p', {}, ['保存或热重载规则失败：' + (err && err.message ? err.message : String(err))]), 'danger');
 							});
@@ -2736,10 +2965,10 @@ return view.extend({
 				])
 			]),
 			E('div', { 'class': 'zsqm-btn-row', 'style': 'margin-bottom:8px;' }, [
-				E('span', { 'class': 'zsqm-muted' }, '快捷插入中文规则模板：'),
+				E('span', { 'class': 'zsqm-muted' }, '快捷插入中文规则模板（ID 1–49999 全段可用）：'),
 				E('button', {
 					'class': 'cbi-button zsqm-btn-sm',
-					'click': function() { insertSnippet('#class 游戏对战 @game\n5010 私服联机对战:[udp;;27015-27030;;;] @game'); }
+					'click': function() { insertSnippet('#class 游戏对战 @game\n101 私服联机对战:[udp;;27015-27030;;;] @game'); }
 				}, '+ 游戏对战模板'),
 				E('button', {
 					'class': 'cbi-button zsqm-btn-sm',
@@ -2747,7 +2976,7 @@ return view.extend({
 				}, '+ 影音覆盖模板'),
 				E('button', {
 					'class': 'cbi-button zsqm-btn-sm',
-					'click': function() { insertSnippet('#class P2P雷区 @bt\n5030 私有PCDN节点:[tcp_udp;;58000-58500;;;] @bt'); }
+					'click': function() { insertSnippet('#class P2P雷区 @bt\n102 私有PCDN节点:[tcp_udp;;58000-58500;;;] @bt'); }
 				}, '+ P2P 压制模板')
 			]),
 			ta
@@ -3083,9 +3312,9 @@ return view.extend({
 					E('button', {
 						'class': 'cbi-button',
 						'click': function() {
-							return self.runCtlAndRefresh(['unlearn', 'all'], _('Cleared all learned P2P states.'));
+							return self.runCtlAndRefresh(['unlearn', 'all'], '已清空 OAF 端点分类缓存，后续连接将重新匹配规则。');
 						}
-					}, _('Unlearn All')),
+					}, '清空 OAF 缓存'),
 					hasCaps ? E('button', {
 						'class': 'cbi-button cbi-button-reset',
 						'click': function() {
@@ -3116,9 +3345,12 @@ return view.extend({
 		var strict = strictEl
 			? (strictEl.checked ? '1' : '0')
 			: (uci.get('sqm-npu', 'wan', 'strict_q0') === '1' ? '1' : '0');
+		var splitLive = !!(self.lastStatus && self.lastStatus.config && self.lastStatus.config.queue_split);
 		return self.runCtlAndRefresh(
 			['set-weights'].concat(joined.split(' ')).concat([strict]),
-			_('Updated NPU Q0–Q7 scheduler weights without flushing hardware flows.')
+			splitLive
+				? _('Updated NPU Q0–Q7 scheduler weights without flushing hardware flows.')
+				: '已保存 Q0–Q7 队列权重配置；当前处于均匀队列状态，加载 OAF 规则并激活队列划分后自动生效。'
 		).then(function() {
 			uci.unload('sqm-npu');
 			return uci.load('sqm-npu');
@@ -3301,13 +3533,13 @@ return view.extend({
 
 		var o;
 
-		/* --- Tab 1: Clean Basic Setup (6 core options) --- */
+		/* --- Tab 1: Basic Setup (Zero Built-in Rules, Dual-Gated Queue Split) --- */
 		o = s.taboption('basic', form.Flag, 'enabled', _('Enable SQM'),
-			'开启后激活 NPU 硬件 DPI 引擎、Q0–Q7 双向硬件调度与低磨损按天归档终端行为画像。');
+			'未启用时保持八队列 4096 B 均匀硬件直通；启用后总带宽整形与主机限速生效，且仅在加载 OAF 规则 (>0 条) 时激活 Q0–Q7 队列划分。');
 		o.rmempty = false;
 
 		o = s.taboption('basic', widgets.DeviceSelect, 'wan_ifname', _('WAN interface'),
-			'留空自动探测当前活动 WAN（支持电口 eth1、光口业务 pon.<VLAN>、pppoe-wan 或 @wan 逻辑别名；光口自动保护 T-CONT 0 OMCI 通道）。');
+			'留空自动探测当前活动 WAN（支持 USB 有线网卡 / 手机共享 usb0、电口 eth1、光口业务 pon.<VLAN>、pppoe-wan 或 @wan 逻辑别名；USB WAN 经 NPU 1Gbps 硬件环回整形，光口自动保护 GPON T-CONT 0 OMCI 通道并同步 EPON LLID 0）。');
 		o.noaliases = false;
 		o.optional = true;
 		o.rmempty = true;
@@ -3333,30 +3565,31 @@ return view.extend({
 		o.default = '0';
 
 		o = s.taboption('basic', form.Value, 'download', _('Download limit (kbit/s)'),
-			'建议填写运营商实测下行带宽的 92%–96%（例如 1000Mbps 下行填 940000；启用下行竞速让路或 Autorate 时需配置）。');
+			'建议填写运营商实测下行带宽的 92%–96%（例如 1000Mbps 下行填 940000；填 0 不限总下行）。');
 		o.datatype = 'range(0,2500000)';
 		o.default = '0';
 
-		o = s.taboption('basic', form.ListValue, 'profile', _('Traffic priority mode'));
-		o.value('smart', 'OAF 中文应用识别 + PPU 硬件 DPI + 智能竞速防 BT（推荐）');
-		o.value('balanced', '纯五元组哈希均衡模式（队列 Q1–Q7 均分）');
+		o = s.taboption('basic', form.ListValue, 'profile', _('Traffic priority mode'),
+			'智能优先模式在加载外部 OAF 规则（>0 条）后自动激活 Q0–Q7 队列划分；均衡直通模式保留规则库不动，强制回退为八队列 4096 B 均匀直通。');
+		o.value('smart',    '智能队列优先（推荐：加载 OAF 规则后自动划分 Q0–Q7）');
+		o.value('balanced', '均衡直通模式（保留规则库，强制八队列 4096 B 均匀直通）');
 		o.default = 'smart';
 
 		o = s.taboption('basic', form.ListValue, 'ds_bt_mode', _('Downstream BT suppression mode'),
-			'三阶动态借用：前排 Q0–Q4 空闲时 Q5/Q6/Q7 100% 满速；轻度前台流量时仅压 Q7 保持 Steam/HTTP 满速；重度游戏/会议时同时约束 Q6 与 Q7。');
-		o.value('auto', '三阶智能动态竞速让路（推荐：闲时完全不抑制 Q5–Q7 下载速度）');
-		o.value('police', '全天候静态硬件令牌桶限速（闲时亦按比例限制 BT/大包）');
-		o.value('software', '仅剥离 BT 下行硬件快转回退软转发');
-		o.value('off', '关闭下行 PLCR 压制（仅依靠上下行队列权重调度）');
+			'纯 OAF 规则驱动（零内置启发式）：仅在队列划分生效时针对 OAF 匹配为 @bt/Q7 与 @bulk/Q6 的下行流量生效；硬件限速模式需填写上方「下载限速 > 0」。');
+		o.value('auto',     '三阶智能硬件限速（推荐：闲时 BT 满速，高优活跃时自动压制 Q7/Q6）');
+		o.value('police',   '恒定硬件令牌桶限速（始终按比例限制下行 Q7 BT / Q6 Bulk 共享上限）');
+		o.value('software', '仅下行 BT 回退软件队列（上行硬件直通，下行由软件队列控速）');
+		o.value('off',      '关闭下行共享压制（仅靠硬件 Q0–Q7 DWRR 权重调度）');
 		o.default = 'auto';
 
 		/* --- Tab 2: Autorate --- */
 		o = s.taboption('autorate', form.Flag, 'autorate', _('Enable Load-Aware NPU Autorate'),
-			'读取 32M SE-DDR 队列水位与 ICMP 延迟增量动态伸缩硬件整形器；空闲时自动进入 5 秒零开销休眠。');
+			'读取 32M SE-DDR 队列水位与 ICMP 延迟增量动态伸缩上下行硬件整形器；空闲时自动进入 5 秒零开销休眠。');
 		o.default = '0';
 
 		o = s.taboption('autorate', form.Value, 'autorate_reflectors', _('Autorate ping reflectors'));
-		o.default = '223.5.5.5 119.29.29.29 1.1.1.1';
+		o.default = '223.5.5.5 119.29.29.29 114.114.114.114';
 		o.depends('autorate', '1');
 
 		o = s.taboption('autorate', form.Value, 'autorate_inc_ms', _('Safe latency delta ceiling (ms)'));
@@ -3379,103 +3612,67 @@ return view.extend({
 		o.default = '105';
 		o.depends('autorate', '1');
 
-		/* --- Tab 3: Advanced Parameters (Isolated Cleanly) --- */
-		o = s.taboption('advanced', form.Flag, 'strict_q0', _('Enable Q0 Strict Priority (SP) scheduler'));
+		/* --- Tab 3: Advanced Parameters --- */
+		o = s.taboption('advanced', form.Flag, 'strict_q0', _('Enable Q0 Strict Priority (SP) scheduler'),
+			'仅在加载 OAF 规则并激活队列划分时生效。');
 		o.default = '0';
 
 		o = s.taboption('advanced', form.Value, 'q0_cap_percent', _('Q0 control queue safety cap (%)'),
-			'防止异常高频控制流饿死 Q1–Q7 队列。');
+			'队列划分生效时防止异常 Q0 流量饿死 Q1–Q7 队列。');
 		o.datatype = 'range(5,80)';
 		o.default = '25';
 
 		o = s.taboption('advanced', form.Value, 'wan_weights', _('WAN Q0–Q7 DWRR weights'),
-			'8 个空格分隔整数（范围 1–262143，建议 ≥1536 以保证单轮完整发送 MTU 包）。');
+			'8 个空格分隔整数（范围 1–262143，仅在加载 OAF 规则划分队列后下发硬件；未划分时固定为 4096 均匀量子）。');
 		o.default = '245760 65536 65536 16384 16384 16384 4096 1536';
 
-		o = s.taboption('advanced', form.Value, 'ds_bt_percent', _('Downstream Q7 BT shared cap (%)'));
-		o.datatype = 'range(5,100)';
+		o = s.taboption('advanced', form.Value, 'ds_bt_percent', _('Downstream Q7 BT shared cap (%)'),
+			'下行 Q7 (@bt/@q7) 共享硬件令牌桶占总下行带宽的百分比（10–95%，需设置「下载限速 > 0」）。');
+		o.datatype = 'range(10,95)';
 		o.default = '65';
+		o.depends('ds_bt_mode', 'auto');
+		o.depends('ds_bt_mode', 'police');
 
 		o = s.taboption('advanced', form.Value, 'ds_bulk_percent', _('Downstream Q6 Bulk CDN shared cap (%)'),
-			'在三阶动态竞速模式下，仅在重度前台（游戏/视频会议高并发）时对 Q6 生效；轻度网页浏览时 Q6 仍可跑满。');
-		o.datatype = 'range(10,100)';
+			'下行 Q6 (@bulk/@q6) 大包下载共享硬件令牌桶占总下行带宽的百分比（20–98%，三阶智能模式下仅在重度高优负载时触发）。');
+		o.datatype = 'range(20,98)';
 		o.default = '85';
+		o.depends('ds_bt_mode', 'auto');
+		o.depends('ds_bt_mode', 'police');
 
-		o = s.taboption('advanced', form.ListValue, 'oaf_mode', 'OAF 特征库加载模式',
-			'单库模式（custom_only）将完全禁用内置 ZOAF v2 应用库，仅加载 /etc/sqm-npu/custom_oaf.cfg；ID 32–63 已开放给用户自定义行为层规则，ID 1–31 为 NPU 硬件/内核保留段。');
-		o.value('merged', '合并模式（内置 ZOAF v2 库 + 自定义扩展库）');
-		o.value('custom_only', '单库模式（仅 custom_oaf.cfg，禁用内置应用库）');
-		o.value('builtin_only', '仅内置 ZOAF v2 库（忽略 custom_oaf.cfg）');
-		o.default = 'merged';
-
-		o = s.taboption('advanced', form.Flag, 'enable_oaf_sigs', _('Enable OAF TLS SNI & L7 dictionary signatures'),
-			'合并模式下控制是否加载内置 ZOAF v2 应用库；单库模式下自动禁用内置库。');
-		o.depends('oaf_mode', 'merged');
-		o.default = '1';
-
-		o = s.taboption('advanced', form.Flag, 'enable_custom_oaf', '启用扩展 OAF 特征库文件');
-		o.depends('oaf_mode', 'merged');
-		o.default = '1';
-
-		o = s.taboption('advanced', form.Flag, 'enable_dns_sets', _('Enable dynamic dnsmasq nftset acceleration'));
-		o.default = '1';
-
-		o = s.taboption('advanced', form.Flag, 'preset_wifi_calling', _('Prioritize WiFi Calling (IPSec UDP 500/4500 → Q0)'));
-		o.default = '1';
-
-		o = s.taboption('advanced', form.Flag, 'preset_cloud_gaming', _('Prioritize Cloud Gaming (Moonlight / Parsec / GeForce NOW → Q1)'));
-		o.default = '1';
-
-		o = s.taboption('advanced', form.ListValue, 'sensitivity', _('P2P / BT learning sensitivity'),
-			'已内置单流云盘上传防误伤（单目标大上传自动归入 Q6 云盘，不会误判为 BT 种子客户端）。');
-		o.value('conservative', '保守防误判（高端口对端扇出 ≥ 60，大象流 ≥ 32 MiB）');
-		o.value('medium',       '均衡推荐（高端口对端扇出 ≥ 36，大象流 ≥ 24 MiB）');
-		o.value('high',         '高灵敏压制（高端口对端扇出 ≥ 20，大象流 ≥ 12 MiB）');
-		o.default = 'medium';
-
-		o = s.taboption('advanced', form.Value, 'obs_pkts', _('Slow-path observation window (packets)'),
-			'NPU 硬件已预分类连接仅需 3 包即转入 ZCAM 线速转发。');
-		o.datatype = 'range(3,64)';
-		o.default = '12';
-
-		o = s.taboption('advanced', form.Value, 'udp_game_max_pps', _('UDP gaming PPS ceiling (packets/s)'));
-		o.datatype = 'range(0,5000)';
-		o.default = '450';
-
-		o = s.taboption('advanced', form.Value, 'ack_demote_ratio', _('Asymmetric download pure-ACK demotion ratio'));
-		o.datatype = 'range(0,64)';
-		o.default = '20';
-
-		o = s.taboption('advanced', form.Value, 'elephant_mb', _('Unclassified elephant threshold (MiB)'));
-		o.datatype = 'range(0,2048)';
-		o.default = '24';
-
-		o = s.taboption('advanced', form.Value, 'port_ttl', _('Learned BT port memory TTL (seconds)'));
-		o.datatype = 'range(30,7200)';
-		o.default = '300';
-
-		o = s.taboption('advanced', form.Value, 'p2p_ttl', _('Client P2P swarm penalty TTL (seconds)'));
-		o.datatype = 'range(30,7200)';
-		o.default = '180';
-
-		o = s.taboption('advanced', form.ListValue, 'trust_dscp', _('LAN DSCP trust policy'));
-		o.value('1', _('Whitelist Only (prevent unprivileged LAN apps from spoofing EF)'));
-		o.value('2', _('Trust LAN DSCP (EF/CS5 → Q0/Q1, CS1/LE → Q7)'));
-		o.value('0', _('Ignore all incoming DSCP markings'));
-		o.default = '1';
-
-		o = s.taboption('advanced', form.Flag, 'wash_dscp_up', _('Hardware Egress DSCP Wash (WAN Upload → CS0)'));
-		o.default = '1';
-
-		o = s.taboption('advanced', form.Flag, 'wash_dscp_down', _('Hardware Ingress DSCP Wash (WAN Download → CS0)'));
+		o = s.taboption('advanced', form.ListValue, 'trust_dscp', _('LAN DSCP trust policy'),
+			'默认关闭以保持严格零内置规则；开启后仅在队列划分生效且未命中 OAF 规则时参考内网终端 DSCP（EF/CS6→Q0、CS5/AF4→Q1、CS4/AF3→Q2、AF1→Q6、CS1/LE→Q7）。');
+		o.value('0', '关闭（默认：严格仅按 OAF 规则分类）');
+		o.value('1', '仅信任白名单设备 DSCP（需在下方添加白名单 IP/CIDR）');
+		o.value('2', '信任全部内网设备 DSCP（OAF 规则始终优先）');
 		o.default = '0';
+
+		o = s.taboption('advanced', form.Flag, 'wash_dscp_up', _('Hardware Egress DSCP Wash (WAN Upload → CS0)'),
+			'通过 NPU 硬件流表零开销将上行 WAN 出口 DSCP 清零为 CS0（自动跳过 ECN 流与白名单设备，均衡模式下亦可生效）。');
+		o.default = '0';
+
+		o = s.taboption('advanced', form.Flag, 'wash_dscp_down', _('Hardware Ingress DSCP Wash (WAN Download → CS0)'),
+			'通过 NPU 硬件流表零开销将下行入内网 DSCP 清零为 CS0（自动跳过 ECN 流与白名单设备，防止运营商脏 DSCP 干扰内网 Wi-Fi WMM）。');
+		o.default = '0';
+
+		o = s.taboption('advanced', form.Flag, 'enable_oaf_db', '启用外部编译规则库 (/etc/sqm-npu/oaf.db)',
+			'若已上传外部 ZOAF v2 编译规则库 (/etc/sqm-npu/oaf.db)，开启后自动加载。');
+		o.default = '1';
+
+		o = s.taboption('advanced', form.Flag, 'enable_custom_oaf', '启用自定义文本规则 (/etc/sqm-npu/custom_oaf.cfg)',
+			'开启后加载「应用规则中心」中的自定义规则（支持应用 ID 1–49999）。');
+		o.default = '1';
+
+		o = s.taboption('advanced', form.Flag, 'enable_dns_sets', _('Enable dynamic dnsmasq nftset acceleration'),
+			'队列划分生效时将域名型 OAF 规则同步至 dnsmasq nftset 首包直判。');
+		o.default = '1';
 
 		o = s.taboption('advanced', form.DynamicList, 'whitelist_ip', _('Whitelisted LAN IP / CIDR'));
 		o.datatype = 'or(ip4addr,cidr4,ip6addr,cidr6)';
 		o.optional = true;
 
 		o = s.taboption('advanced', form.Flag, 'history_enabled', _('Enable low-wear daily behavior history'),
-			'开启后按天以稀疏二进制格式（.zbh，约 2–5 KB/天）归档终端行为，重启不丢失；默认仅每 6 小时（增量 ≥64 KB）、23:59 跨日及关机时落盘，大幅减少 NAND 闪存磨损。');
+			'开启后按天以稀疏二进制格式（.zbh，约 2–5 KB/天）归档终端行为，重启不丢失；默认仅每 6 小时（增量 ≥64 KB）、23:59 跨日及关机时落盘。');
 		o.default = '1';
 
 		o = s.taboption('advanced', form.ListValue, 'history_flush_min', _('Behavior history NAND flush interval'),
@@ -3510,6 +3707,10 @@ return view.extend({
 		var self = this;
 		self.weightDraft = null;
 		return this.handleSave(ev).then(function() {
+			if (uci.get('sqm-npu', 'wan', 'oaf_mode') != null)
+				uci.unset('sqm-npu', 'wan', 'oaf_mode');
+			if (uci.get('sqm-npu', 'wan', 'enable_oaf_sigs') != null)
+				uci.unset('sqm-npu', 'wan', 'enable_oaf_sigs');
 			return self.commitSqmUci();
 		}).then(function() {
 			return fs.exec('/usr/sbin/sqm-npu-ctl', ['apply']);

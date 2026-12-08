@@ -153,6 +153,12 @@ struct zte_pon_epon_info {
 	__u32 reg_state_reg;
 	__u32 dn_sync_reg;
 	__u32 los_reg;
+	__u32 eop_err_cnt;
+	__u32 l1_recov_cnt;
+	__u32 l2_recov_cnt;
+	__u32 uopc_pre_gap;
+	__u32 uopc_fifo_sel0;
+	__u32 red_fec_en;
 };
 
 #define ZTE_PON_IOC_SET_EPON_CHURNING	_IOW(ZTE_PON_IOC_MAGIC, 0x09, struct zte_pon_epon_churning)
@@ -234,6 +240,7 @@ int zte_parse_paramtag_buf(const uint8_t *buf, size_t len,
 int zte_load_factory_info(struct zte_factory_info *out, bool force_refresh);
 int zte_find_mtd_dev(const char *part_name, char *dev_out, size_t dev_sz,
 		     char *idx_out, size_t idx_sz);
+bool zte_mtd_has_jffs2(const char *mtd_dev);
 
 enum zte_enh_row_mode {
 	ZTE_ENH_ROW_ZTE17		= 0, /* 17B OLT row + AES-CMAC-128 (ITU 16B auto-fallback) */
@@ -286,16 +293,24 @@ struct zte_uci_cfg {
 	uint8_t omcc_ver;
 	bool omcc_ver_explicit;
 	int i2c_bus; /* -1 = auto-detect */
+	double ddm_tx_offset_db;
+	double ddm_rx_offset_db;
+	bool ddm_tx_offset_explicit;
+	bool ddm_rx_offset_explicit;
 	bool enh_sec_enable;
 	enum zte_enh_row_mode enh_row_mode;
 	enum zte_enh_psk_src enh_psk_src;
 	uint8_t enh_custom_psk[16];
 	bool enh_psk_invalid;
 	char oam_profile[16];
+	char epon_auth_mode[16];
 	uint8_t ctc_oui[3];
 	uint8_t ge_ports;
 };
 
+const char *zte_get_net_cfg_path(void);
+bool zte_uci_read_netdev_mac(const char *net_cfg_path, const char *ifname,
+			     uint8_t mac_out[6], bool *invalid_out);
 int zte_load_uci_cfg(const char *pon_cfg_path, const char *legacy_zte_cfg_path,
 		     const struct zte_factory_info *fac,
 		     struct zte_uci_cfg *out);
@@ -373,6 +388,14 @@ struct zte_pond_last_tx {
 	uint8_t result;
 };
 
+struct zte_cfg_file_stat {
+	bool valid;
+	dev_t dev;
+	ino_t ino;
+	time_t mtime_sec;
+	long mtime_nsec;
+};
+
 /* Daemon runtime context (~110 KB flat BSS/heap, zero dynamic fragmentation) */
 struct zte_pond_ctx {
 	struct zte_factory_info fac;
@@ -385,6 +408,15 @@ struct zte_pond_ctx {
 	uint64_t next_sock_check_ms;
 	int oam_fd;
 	int oam_ifindex;
+	uint64_t next_oam_open_ms;
+	uint64_t next_mac_poll_ms;
+	uint64_t next_epon_rereg_ms;
+	struct zte_cfg_file_stat pon_cfg_stat;
+	struct zte_cfg_file_stat net_cfg_stat;
+	bool prev_uci_mac_set;
+	uint8_t prev_uci_mac[6];
+	bool epon_reg_mac_valid;
+	uint8_t epon_reg_mac[6];
 	uint8_t local_mac[6];
 
 	uint32_t last_state_seq;
@@ -469,13 +501,22 @@ struct zte_pond_ctx {
 	bool oam_ctc_supported;
 	uint8_t oam_ctc_version;
 	uint8_t oam_olt_mac[6];
+	uint8_t oam_peer_local[16];
+	bool oam_peer_local_valid;
 	uint16_t oam_local_rev;
 	bool oam_churning_valid;
 	uint8_t oam_churning_last_req_idx;
 	uint8_t oam_churning_key_idx;
 	uint8_t oam_churning_key[9];
 	uint32_t oam_churning_cnt;
+	uint64_t oam_disc_done_ms;
+	uint64_t oam_remote_stable_ms;
+	uint64_t oam_last_rx_ms;
 	uint64_t next_oam_keepalive_ms;
+	uint64_t epon_o5_since_ms;
+	bool last_epon_cnt_valid;
+	uint32_t last_epon_reg_ack;
+	uint32_t last_epon_dereg_cnt;
 
 	/* Optional board-agnostic optical status LEDs (sysfs :pon / :los / :net) */
 	char led_pon_dir[160];
@@ -539,6 +580,8 @@ void zte_pond_format_status_json(const struct zte_pond_ctx *ctx,
 				 struct zte_strbuf *sb);
 void zte_pond_format_datapath_json(const struct zte_pond_ctx *ctx,
 				   struct zte_strbuf *sb);
+void zte_pond_format_mib_json(const struct zte_pond_ctx *ctx,
+			      struct zte_strbuf *sb);
 void zte_pond_format_events_json(const struct zte_pond_ctx *ctx,
 				 uint32_t after_seq, struct zte_strbuf *sb);
 

@@ -27,7 +27,7 @@ ZTE_ONU_COMMON_PACKAGES := \
 	zte-pon-tools luci-app-zte-pon luci-i18n-zte-pon-zh-cn \
 	npu-qos sqm-npu-policy luci-app-zte-sqm luci-i18n-zte-sqm-zh-cn \
 	kmod-usb-core kmod-usb-storage kmod-usb-storage-uas kmod-loop \
-	dnsmasq ip-full ip-bridge mdio-tools i2c-tools \
+	dnsmasq-full ip-full ip-bridge mdio-tools i2c-tools \
 	firewall4 nftables-json \
 	kmod-usb-ledtrig-usbport \
 	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-design \
@@ -84,16 +84,19 @@ TARGET_DEVICES += star_sg350h
 
 # CMDC HX5-9saLite (OEM board "F627"): same zxboot pure-FIT + shared-UBI layout
 # as the SG350H, but its zxboot (V32.AA1.04) resolves the FIT configuration from
-# the SOFT VID stored as "ZXICVID" at others+0x400000 (0x00180491) before
-# falling back to #conf@133, so the configuration node must carry that VID
-# instead of the SG350H's 0x00080002. The 2.5G port is a Realtek RTL8226 /
+# the per-unit SOFT VID stored as "ZXICVID" at others+0x400000 (0x00180491 and
+# 0x00180191 have both been observed) before falling back to #conf@133, so the
+# FIT carries a configuration node for every id a unit may report instead of
+# the SG350H's single 0x00080002. The 2.5G port is a Realtek RTL8226 /
 # RTL8221B (clause 45, MDIO1 address 5) rather than the SG350H's GPY211C.
 define Device/cmdc_hx5-9salite
   $(Device/zte-xgpon-onu-zxboot-ubi)
   DEVICE_VENDOR := CMDC
   DEVICE_MODEL := HX5-9saLite
   DEVICE_DTS := zx279133-cmdc-hx5-9salite
-  DEVICE_DTS_CONFIG := conf@00180491
+  # zxboot builds #conf@<SOFT VID> from that 8-digit id; emit every known id,
+  # both unpadded forms and the zxboot fallback node so any unit matches.
+  DEVICE_DTS_CONFIG := conf@00180491 conf@180491 conf@00180191 conf@180191 conf@133
   SUPPORTED_DEVICES += cmdc,hx5-9salite
 endef
 TARGET_DEVICES += cmdc_hx5-9salite
@@ -121,26 +124,3 @@ define Device/zte_g7615
   SUPPORTED_DEVICES += zte,g7615 zte,g7615-cu zte,g7615-ct
 endef
 TARGET_DEVICES += zte_g7615
-
-# ZTE G7615AV5 - ZX279133 (vid=104), 512 MiB DDR3, 256 MiB SPI-NAND.
-# Vendor backup proves an RTL8226B-class 2.5G PHY at MDIO0 PHY1 and a
-# GN28L95 XG-PON BOSA, i.e. closer to F7005MV3 than to the SG350H design.
-# Upstream optical is a COMBO PON (XG-PON + GPON): vendor boot configures both
-# SerDes profiles then commits XG-PON. ZWRT defaults to xgpon via
-# zte-pon-tools (/etc/config/pon) and supports switching to gpon / 10gepon / epon.
-# This is an FTTR master: a second, downstream optical port lives inside the
-# ASIC as netdev "mini-olt" (PON1). ZWRT has no mini-OLT driver yet, so this
-# profile brings up the upstream ONU side only; do not claim FTTR parity.
-# Use the plain raw-kernel + shared-UBI flash scheme; the FIT is placed at
-# the OEM kernel1 start (0x1700000) so the chainloader reads a bare FIT.
-define Device/zte_g7615av5
-  $(Device/zte-xgpon-onu-nand-ubi)
-  DEVICE_VENDOR := ZTE
-  DEVICE_MODEL := G7615AV5
-  DEVICE_DTS := zx279133-zte-g7615av5
-  KERNEL_SIZE := 16384k
-  # Only the board-level compatible: a SoC-level "zte,zx279133" here would
-  # make this image acceptable on every other ZX279133 board.
-  SUPPORTED_DEVICES += zte,g7615av5
-endef
-TARGET_DEVICES += zte_g7615av5

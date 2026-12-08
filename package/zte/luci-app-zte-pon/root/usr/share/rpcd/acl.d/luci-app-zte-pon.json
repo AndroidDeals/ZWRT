@@ -65,13 +65,17 @@
 		},
 		"write": {
 			"uci": [
-				"pon"
+				"pon",
+				"network"
 			],
 			"ubus": {
 				"file": [
 					"exec",
 					"write",
 					"remove"
+				],
+				"uci": [
+					"commit"
 				]
 			},
 			"file": {

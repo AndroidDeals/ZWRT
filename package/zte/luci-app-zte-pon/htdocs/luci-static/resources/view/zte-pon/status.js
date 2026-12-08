@@ -528,8 +528,39 @@ return view.extend({
 		var calibTone = (opt.calib_status === 'applied' || opt.calib_status === 'already_calibrated')
 			? 'ok'
 			: (opt.calib_status === 'partition_present' || opt.calib_busy ? 'warn' : 'err');
+		var calibSrc = (opt.calib_source && opt.calib_source !== 'none') ? opt.calib_source : '';
+		var calibFallback = !!opt.calib_mode_fallback;
 
-		return E('section', { 'class': 'zpon-card' }, [
+		var bosaItems = [
+			E('span', {}, [_('Chip: '), E('strong', {}, opt.chip || 'GN28L97')]),
+			E('span', {}, [_('I2C Bus: '), E('strong', {}, opt.i2c_bus !== undefined ? String(opt.i2c_bus) : '-')]),
+			E('span', {}, [_('Partition: '), E('strong', {}, opt.calib_partition || '-')]),
+			E('span', {}, [_('Calib Bytes: '), E('strong', {}, opt.calib_bytes !== undefined ? String(opt.calib_bytes) : '-')]),
+			E('span', {}, [_('A2 Status: '), E('strong', {}, (opt.a2_status || '-') + (opt.a2_page ? ' (' + opt.a2_page + ')' : ''))]),
+			E('span', {}, [_('APD LUT: '), E('strong', {}, opt.apd_lut_head || '-')])
+		];
+		if (calibSrc) {
+			bosaItems.push(E('span', {}, [
+				_('Calib File: '),
+				E('strong', {}, calibSrc + (calibFallback ? ' (' + _('cross-mode fallback') + ')' : ''))
+			]));
+		}
+		var rxOff = Number(opt.ddm_rx_offset || 0);
+		var txOff = Number(opt.ddm_tx_offset || 0);
+		if (Math.abs(rxOff) >= 0.005 || Math.abs(txOff) >= 0.005) {
+			var offStr = 'RX ' + (rxOff >= 0 ? '+' : '') + rxOff.toFixed(2) +
+				' / TX ' + (txOff >= 0 ? '+' : '') + txOff.toFixed(2) + ' dB';
+			if (typeof opt.rx_power_raw_dbm === 'number' && typeof opt.tx_power_raw_dbm === 'number') {
+				offStr += ' (' + _('raw') + ' ' + opt.rx_power_raw_dbm.toFixed(2) +
+					' / ' + opt.tx_power_raw_dbm.toFixed(2) + ' dBm)';
+			}
+			bosaItems.push(E('span', {}, [
+				_('DDM Offset: '),
+				E('strong', {}, offStr)
+			]));
+		}
+
+		var cardChildren = [
 			E('div', { 'class': 'zpon-card-header' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'zpon-card-title' }, _('Optical Transceiver Telemetry (SFF-8472 DDM)')),
@@ -544,15 +575,14 @@ return view.extend({
 				api.renderDdmGauge('temp', opt.temp_c),
 				api.renderDdmGauge('vcc', opt.vcc_v)
 			]),
-			E('div', { 'class': 'zpon-bosa-strip' }, [
-				E('span', {}, [_('Chip: '), E('strong', {}, opt.chip || 'GN28L97')]),
-				E('span', {}, [_('I2C Bus: '), E('strong', {}, opt.i2c_bus !== undefined ? String(opt.i2c_bus) : '-')]),
-				E('span', {}, [_('Partition: '), E('strong', {}, opt.calib_partition || '-')]),
-				E('span', {}, [_('Calib Bytes: '), E('strong', {}, opt.calib_bytes !== undefined ? String(opt.calib_bytes) : '-')]),
-				E('span', {}, [_('A2 Status: '), E('strong', {}, (opt.a2_status || '-') + (opt.a2_page ? ' (' + opt.a2_page + ')' : ''))]),
-				E('span', {}, [_('APD LUT: '), E('strong', {}, opt.apd_lut_head || '-')])
-			])
-		]);
+			E('div', { 'class': 'zpon-bosa-strip' }, bosaItems)
+		];
+		if (calibFallback && calibSrc) {
+			cardChildren.push(E('div', { 'class': 'zpon-card-sub', 'style': 'margin-top:8px;' },
+				_('Single-mode XG-PON BOSA detected: using factory %s for shared 1270 nm / 1577 nm optics (expected; do not replace with another unit\'s epon.bin).').format(calibSrc)));
+		}
+
+		return E('section', { 'class': 'zpon-card' }, cardChildren);
 	},
 
 	buildTelemetryGrid: function(st) {
@@ -572,34 +602,52 @@ return view.extend({
 			? ('0x' + Number(pond.omcc_version).toString(16))
 			: '-';
 
+		var isEpon = !!(drv.epon || (pond && pond.protocol === 'oam'));
+		var epon = drv.epon || {};
+
+		var signalCells = [
+			renderSignalCell('LOS', !rxLos, _('OK'), _('ALARM'), false),
+			renderSignalCell('OPSD', opsd, _('ON'), _('OFF'), true),
+			renderSignalCell('TX', txOn, _('ON'), _('OFF'), true),
+			renderSignalCell('PLL', pll, _('LOCKED'), _('UNLOCKED'), false),
+			renderSignalCell('CDR', cdr, _('LOCKED'), _('UNLOCKED'), true),
+			renderSignalCell('SYNC', dsSync, _('LOCKED'), _('UNLOCKED'), true)
+		];
+		if (!isEpon) {
+			signalCells.push(renderSignalCell('KEYS', keysOk, _('OK'), _('PENDING'), true));
+			signalCells.push(renderSignalCell('MIC', micOk, _('VERIFIED'), _('PENDING'), true));
+		}
+
+		var physRows = [
+			renderKvRow(_('SerDes Sequence'), drv.serdes_sequence),
+			renderKvRow(_('Init Stage'), drv.init_stage)
+		];
+		if (isEpon) {
+			if (epon.uopc_pre_gap !== undefined) {
+				physRows.push(renderKvRow(_('UOPC Gap / Sel0'),
+					(epon.uopc_pre_gap || '-') + ' / ' + (epon.uopc_fifo_sel0 || '-')));
+			}
+			if (epon.red_fec_en !== undefined) {
+				physRows.push(renderKvRow(_('NPPT RED US FEC'),
+					epon.red_fec_en ? _('Enabled') : _('Disabled')));
+			}
+		} else {
+			physRows.push(renderKvRow(_('PON Tag'), drv.pon_tag));
+			physRows.push(renderKvRow(_('Enhanced Security'), formatEnhSecurity(pond)));
+			physRows.push(renderKvRow(_('OMCI TX / IK Mode'),
+				(drv.omci_tx_mode !== undefined ? drv.omci_tx_mode : '-') + ' / ' +
+				(drv.omci_ik_mode !== undefined ? drv.omci_ik_mode : '-')));
+			physRows.push(renderKvRow(_('OMCC Version'), omccHex));
+		}
+
 		var physCard = E('section', { 'class': 'zpon-card' }, [
 			E('div', { 'class': 'zpon-card-header' }, [
 				E('h3', { 'class': 'zpon-card-title' }, _('Physical Layer & Security'))
 			]),
-			E('div', { 'class': 'zpon-signal-grid' }, [
-				renderSignalCell('LOS', !rxLos, _('OK'), _('ALARM'), false),
-				renderSignalCell('OPSD', opsd, _('ON'), _('OFF'), true),
-				renderSignalCell('TX', txOn, _('ON'), _('OFF'), true),
-				renderSignalCell('PLL', pll, _('LOCKED'), _('UNLOCKED'), false),
-				renderSignalCell('CDR', cdr, _('LOCKED'), _('UNLOCKED'), true),
-				renderSignalCell('SYNC', dsSync, _('LOCKED'), _('UNLOCKED'), true),
-				renderSignalCell('KEYS', keysOk, _('OK'), _('PENDING'), true),
-				renderSignalCell('MIC', micOk, _('VERIFIED'), _('PENDING'), true)
-			]),
-			E('div', { 'class': 'zpon-kv' }, [
-				renderKvRow(_('SerDes Sequence'), drv.serdes_sequence),
-				renderKvRow(_('Init Stage'), drv.init_stage),
-				renderKvRow(_('PON Tag'), drv.pon_tag),
-				renderKvRow(_('Enhanced Security'), formatEnhSecurity(pond)),
-				renderKvRow(_('OMCI TX / IK Mode'),
-					(drv.omci_tx_mode !== undefined ? drv.omci_tx_mode : '-') + ' / ' +
-					(drv.omci_ik_mode !== undefined ? drv.omci_ik_mode : '-')),
-				renderKvRow(_('OMCC Version'), omccHex)
-			])
+			E('div', { 'class': 'zpon-signal-grid' }, signalCells),
+			E('div', { 'class': 'zpon-kv' }, physRows)
 		]);
 
-		var isEpon = !!(drv.epon || (pond && pond.protocol === 'oam'));
-		var epon = drv.epon || {};
 		var tcontGemVlan = pond
 			? [pond.tcont_count || 0, pond.gem_port_count || 0, pond.vlan_rule_count || 0].join(' / ')
 			: '-';
@@ -632,6 +680,8 @@ return view.extend({
 				renderKvRow(_('FEC / Codewords'), fecStr),
 				renderKvRow(_('DS Sync / LLID Ctrl'), (epon.dn_sync_reg || '-') + ' / ' + (epon.reg_state_reg || '-')),
 				renderKvRow(_('Hardware IRQs'), api.fmtNum(drv.irq_cnt)),
+				renderKvRow(_('EMAC EOP ERR / L1 / L2 Recov'),
+					[api.fmtNum(epon.eop_err_cnt), api.fmtNum(epon.l1_recov_cnt), api.fmtNum(epon.l2_recov_cnt)].join(' / ')),
 				renderKvRow(_('MPCP NACK / Dereg / CRC32'),
 					[api.fmtNum(epon.mpcp_nack_cnt), api.fmtNum(epon.mpcp_dereg_cnt), api.fmtNum(epon.rx_crc32_errs)].join(' / '))
 			];

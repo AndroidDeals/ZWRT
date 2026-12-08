@@ -135,6 +135,9 @@ static void ensure_pon_netdev_up(void)
 #ifdef __linux__
 	if (zc_root_prefix()[0])
 		return;
+	if (access("/sys/firmware/devicetree/base/soc/ethernet@19000000/pon/zte,defer-tx-until-configured", F_OK) == 0 ||
+	    access("/proc/device-tree/soc/ethernet@19000000/pon/zte,defer-tx-until-configured", F_OK) == 0)
+		return;
 	int s = socket(AF_INET, SOCK_DGRAM, 0);
 	if (s < 0)
 		return;
@@ -150,7 +153,7 @@ static void ensure_pon_netdev_up(void)
 #endif
 }
 
-#define MAX_CALIB_MOUNTS	4U
+#define MAX_CALIB_MOUNTS	5U
 
 struct calib_mount {
 	char dir[256];
@@ -649,7 +652,15 @@ static int program_gn28l97_ascii(int fd, int bus, const char *base_dir,
 			(void)bosa_read(fd, bus, 0x51U, 0xc0U, chk_apd, 4U);
 		(void)bosa_select_page(fd, bus, 0x00U, 5000U);
 		(void)bosa_read(fd, bus, 0x51U, 0x60U, chk_a2, 10U);
-		if (!bytes_all_zero(chk_apd, 4U) && !bytes_all_zero(chk_a2, 4U)) {
+		/*
+		 * Require non-zero TX power (A2h 0x66..0x67) in addition to
+		 * Temp/Vcc (0x60..0x63) and APD LUT head: on units whose
+		 * volatile GN28L97 RAM boots with marker 0x6a intact yet dark
+		 * TX (-40.00 dBm / 0x0000, e.g. blank mtd6 + mtd4 backup),
+		 * skipping calibration leaves the laser dark permanently.
+		 */
+		if (!bytes_all_zero(chk_apd, 4U) && !bytes_all_zero(chk_a2, 4U) &&
+		    !bytes_all_zero(&chk_a2[6], 2U)) {
 			memcpy(apd_head, chk_apd, 4U);
 			memcpy(a2_60, chk_a2, 10U);
 			return 1; /* already_calibrated */
@@ -1099,6 +1110,7 @@ enum calib_target_kind {
 struct calib_target {
 	enum calib_target_kind kind;
 	int mnt_idx;
+	bool used_fallback;
 	char src_path[512];
 };
 
@@ -1135,21 +1147,29 @@ static bool probe_live_bosa_i2c(int bus, int *chip_sel_out, int *mcu_mode_out)
 	if (fd < 0)
 		return false;
 
-	if (bosa_select_page(fd, bus, 0xffU, 2000U) == 0 &&
+	/*
+	 * Unlock GN28L95/96/97 password (0x7b..0x7e = 0xff) and use a full
+	 * 5000 us page-settle delay before probing Page 0xff, so GN28L97
+	 * never rejects the page switch or lands in an indeterminate page.
+	 */
+	(void)bosa_unlock_ff(fd, bus);
+	calib_usleep(5000U);
+
+	if (bosa_select_page(fd, bus, 0xffU, 5000U) == 0 &&
 	    bosa_read(fd, bus, 0x51U, 0x80U, id, 7U) == 0) {
 		if (id[0] == 0xa0U) {
 			sel = 1; /* GN28L95 */
-			if (bosa_select_page(fd, bus, 0x02U, 2000U) == 0 &&
+			if (bosa_select_page(fd, bus, 0x02U, 5000U) == 0 &&
 			    bosa_read(fd, bus, 0x51U, 0xc7U, &v, 1U) == 0)
 				mcu = ((v & 0x01U) == 0U) ? 1 : 0;
 		} else if (id[0] == 0xa1U) {
 			sel = 4; /* GN28L96 */
-			if (bosa_select_page(fd, bus, 0x81U, 2000U) == 0 &&
+			if (bosa_select_page(fd, bus, 0x81U, 5000U) == 0 &&
 			    bosa_read(fd, bus, 0x51U, 0x89U, &v, 1U) == 0)
 				mcu = (v & 0x01U) ? 1 : 0;
 		} else if (memcmp(id, "GN28L97", 7U) == 0) {
 			sel = 3; /* GN28L97 */
-			if (bosa_select_page(fd, bus, 0x81U, 2000U) == 0 &&
+			if (bosa_select_page(fd, bus, 0x81U, 5000U) == 0 &&
 			    bosa_read(fd, bus, 0x51U, 0x89U, &v, 1U) == 0)
 				mcu = (v & 0x01U) ? 1 : 0;
 		}
@@ -1157,11 +1177,11 @@ static bool probe_live_bosa_i2c(int bus, int *chip_sel_out, int *mcu_mode_out)
 
 	if (sel < 0) {
 		memset(id, 0, sizeof(id));
-		if (bosa_select_page(fd, bus, 0x86U, 2000U) == 0 &&
+		if (bosa_select_page(fd, bus, 0x86U, 5000U) == 0 &&
 		    bosa_read(fd, bus, 0x51U, 0x80U, id, 6U) == 0 &&
 		    memcmp(id, "UX3360", 6U) == 0) {
 			sel = 0; /* UX3360 */
-			if (bosa_select_page(fd, bus, 0x80U, 2000U) == 0 &&
+			if (bosa_select_page(fd, bus, 0x80U, 5000U) == 0 &&
 			    bosa_read(fd, bus, 0x51U, 0xfdU, &v, 1U) == 0)
 				mcu = ((v & 0xf0U) == 0xf0U) ? 1 : 0;
 		}
@@ -1169,12 +1189,12 @@ static bool probe_live_bosa_i2c(int bus, int *chip_sel_out, int *mcu_mode_out)
 
 	if (sel < 0) {
 		memset(id, 0, sizeof(id));
-		if (bosa_select_page(fd, bus, 0x87U, 2000U) == 0 &&
+		if (bosa_select_page(fd, bus, 0x87U, 5000U) == 0 &&
 		    bosa_read(fd, bus, 0x51U, 0x80U, id, 7U) == 0 &&
 		    (memcmp(id, "UX33631", 7U) == 0 ||
 		     memcmp(id, "UX3361", 6U) == 0)) {
 			sel = 2; /* UX3361 */
-			if (bosa_select_page(fd, bus, 0x80U, 2000U) == 0 &&
+			if (bosa_select_page(fd, bus, 0x80U, 5000U) == 0 &&
 			    bosa_read(fd, bus, 0x51U, 0xfeU, &v, 1U) == 0)
 				mcu = ((v & 0xf0U) == 0xf0U) ? 1 : 0;
 		}
@@ -1182,7 +1202,7 @@ static bool probe_live_bosa_i2c(int bus, int *chip_sel_out, int *mcu_mode_out)
 
 	(void)bosa_select_page(fd, bus,
 			       (sel == 0 || sel == 2) ? 0x80U :
-			       (sel == 1) ? 0x02U : 0x00U, 2000U);
+			       (sel == 1) ? 0x02U : 0x00U, 5000U);
 	bosa_i2c_close(fd);
 	if (sel >= 0) {
 		if (chip_sel_out)
@@ -1280,6 +1300,7 @@ static bool find_bin_in_mounts(const struct calib_mount *mounts, size_t nmnts,
 					out->src_path, sizeof(out->src_path))) {
 			out->kind = CALIB_TARGET_BIN;
 			out->mnt_idx = (int)m;
+			out->used_fallback = false;
 			return true;
 		}
 	}
@@ -1289,15 +1310,35 @@ static bool find_bin_in_mounts(const struct calib_mount *mounts, size_t nmnts,
 					out->src_path, sizeof(out->src_path))) {
 			out->kind = CALIB_TARGET_BIN;
 			out->mnt_idx = (int)m;
+			out->used_fallback = true;
 			return true;
 		}
 	}
 	return false;
 }
 
+static const char *format_calib_source_display(const char *src_path,
+					       const char *mnt_dir)
+{
+	if (!src_path || !*src_path)
+		return "none";
+	if (mnt_dir && strncmp(mnt_dir, "/tmp/.zte-pon-calib-mnt-", 24) == 0) {
+		size_t mlen = strlen(mnt_dir);
+
+		if (strncmp(src_path, mnt_dir, mlen) == 0) {
+			if (src_path[mlen] == '/' && src_path[mlen + 1] != '\0')
+				return src_path + mlen + 1;
+			if (src_path[mlen] == '\0')
+				return "mtd-root";
+		}
+	}
+	return src_path;
+}
+
 static void write_calib_state_file(const char *status, const char *chip,
 				   const char *fmt, const char *part_idx,
 				   const char *part_name, const char *src_path,
+				   const char *req_mode, bool mode_fallback,
 				   int bus, uint32_t wrote,
 				   const uint8_t apd_head[4],
 				   const uint8_t a2_60[10],
@@ -1310,6 +1351,7 @@ static void write_calib_state_file(const char *status, const char *chip,
 	snprintf(body, sizeof(body),
 		 "calib_status=%s\ncalib_chip=%s\ncalib_format=%s\n"
 		 "calib_part=%s\ncalib_part_name=%s\ncalib_source=%s\n"
+		 "calib_requested_mode=%s\ncalib_mode_fallback=%u\n"
 		 "calib_bus=%d\ncalib_bytes=%u\n"
 		 "apd_lut_head=0x%02x 0x%02x 0x%02x 0x%02x\n"
 		 "calib_a2_60=0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
@@ -1317,6 +1359,8 @@ static void write_calib_state_file(const char *status, const char *chip,
 		 part_idx && *part_idx ? part_idx : "none",
 		 part_name && *part_name ? part_name : "none",
 		 src_path && *src_path ? src_path : "none",
+		 req_mode && *req_mode ? req_mode : "gpon",
+		 mode_fallback ? 1U : 0U,
 		 bus, (unsigned int)wrote,
 		 apd_head[0], apd_head[1], apd_head[2], apd_head[3],
 		 a2_60[0], a2_60[1], a2_60[2], a2_60[3], a2_60[4],
@@ -1378,12 +1422,21 @@ static void mount_all_calib_sources(struct calib_mount mounts[MAX_CALIB_MOUNTS],
 		}
 		if (!matched_name)
 			continue;
-		char mnt_dir[128], blk_dev[64];
+		if (!zte_mtd_has_jffs2(mtd_dev)) {
+			fprintf(stderr,
+				"zte-pon-calibrate: skipping %s (\"%s\"): no valid JFFS2 filesystem found\n",
+				mtd_dev, matched_name);
+			continue;
+		}
+		char mnt_dir[128], mtd_source[64], blk_dev[64];
 		const char *idx_num = strncmp(pidx, "mtd", 3) == 0 ? (pidx + 3) : pidx;
 		snprintf(mnt_dir, sizeof(mnt_dir), "/tmp/.zte-pon-calib-mnt-%zu", nmnts);
+		snprintf(mtd_source, sizeof(mtd_source), "mtd:%s", matched_name);
 		snprintf(blk_dev, sizeof(blk_dev), "/dev/mtdblock%s", idx_num);
 		(void)mkdir(mnt_dir, 0700);
-		if (mount(blk_dev, mnt_dir, "jffs2", MS_RDONLY, NULL) == 0) {
+		if (mount(mtd_source, mnt_dir, "jffs2", MS_RDONLY, NULL) == 0 ||
+		    (errno != EIO &&
+		     mount(blk_dev, mnt_dir, "jffs2", MS_RDONLY, NULL) == 0)) {
 			snprintf(mounts[nmnts].dir, sizeof(mounts[nmnts].dir), "%s", mnt_dir);
 			snprintf(mounts[nmnts].part_idx, sizeof(mounts[nmnts].part_idx), "%s", pidx);
 			snprintf(mounts[nmnts].part_name, sizeof(mounts[nmnts].part_name), "%s", matched_name);
@@ -1391,6 +1444,17 @@ static void mount_all_calib_sources(struct calib_mount mounts[MAX_CALIB_MOUNTS],
 			nmnts++;
 		} else {
 			(void)rmdir(mnt_dir);
+		}
+	}
+	if (nmnts < MAX_CALIB_MOUNTS && !zc_root_prefix()[0]) {
+		struct stat st;
+
+		if (stat("/tagparam", &st) == 0 && S_ISDIR(st.st_mode)) {
+			snprintf(mounts[nmnts].dir, sizeof(mounts[nmnts].dir), "/tagparam");
+			snprintf(mounts[nmnts].part_idx, sizeof(mounts[nmnts].part_idx), "local");
+			snprintf(mounts[nmnts].part_name, sizeof(mounts[nmnts].part_name), "tagparam");
+			mounts[nmnts].mounted = false;
+			nmnts++;
 		}
 	}
 #endif
@@ -1435,11 +1499,32 @@ int zte_pon_calibrate_main(int argc, char **argv)
 	int exit_rc = 0;
 	uint8_t apd_head[4] = { 0 }, a2_60[10] = { 0 };
 	uint32_t wrote = 0;
+	bool want_epon = detect_want_epon_mode();
+	const char *req_mode = want_epon ? "epon" : "gpon";
 
 	if (nmnts == 0) {
-		fprintf(stderr, "zte-pon-calibrate: no calibration MTD partition available\n");
-		write_calib_state_file("missing", "unknown", "none",
-				       "missing", "missing", "none",
+		int live_chip_sel = -1, live_mcu_mode = -1;
+
+		(void)probe_live_bosa_i2c(bus, &live_chip_sel, &live_mcu_mode);
+		if (live_chip_sel >= 0 && live_mcu_mode == 0) {
+			int efd = bosa_i2c_open(bus);
+
+			if (efd >= 0) {
+				(void)bosa_read(efd, bus, 0x51U, 0x60U, a2_60, 10U);
+				bosa_i2c_close(efd);
+			}
+			write_calib_state_file("already_calibrated",
+					       chip_name_from_sel(live_chip_sel),
+					       "eeprom", "none", "none",
+					       "i2c-eeprom", req_mode, false,
+					       bus, 0, apd_head, a2_60, true);
+			goto out_cleanup;
+		}
+		fprintf(stderr, "zte-pon-calibrate: no valid JFFS2 calibration MTD partition available\n");
+		write_calib_state_file("missing",
+				       chip_name_from_sel(live_chip_sel),
+				       "none", "missing", "missing", "none",
+				       req_mode, false,
 				       bus, 0, apd_head, a2_60, false);
 		exit_rc = 1;
 		goto out_cleanup;
@@ -1471,25 +1556,25 @@ int zte_pon_calibrate_main(int argc, char **argv)
 		int cm = cfg.cfg_mnt_idx >= 0 ? cfg.cfg_mnt_idx : 0;
 		write_calib_state_file("already_calibrated", eeprom_chip, "eeprom",
 				       mounts[cm].part_idx, mounts[cm].part_name,
-				       cfg.cfg_path[0] ? cfg.cfg_path : mounts[cm].dir,
+				       format_calib_source_display(
+					       cfg.cfg_path[0] ? cfg.cfg_path : mounts[cm].dir,
+					       mounts[cm].dir),
+				       req_mode, false,
 				       bus, 0, apd_head, a2_60, true);
 		goto out_cleanup;
 	}
 
 	/*
-	 * 3. Two-pass source routing: exact BOB_CHIP_SELECT (or live I2C 0x51
-	 *    chip probe when BOB_CHIP_SELECT is absent) first, then auto-detect.
+	 * 3. Two-pass source routing: exact BOB_CHIP_SELECT first, then
+	 *    flash-file auto-detect across mounted calibration partitions.
+	 *    Never poke I2C 0x51 before checking mounted calibration files so
+	 *    boards without BOB_CHIP_SELECT (e.g. SG350H GN28L97 ASCII LUTs)
+	 *    reach their chip programmer with untouched BOSA page state.
 	 */
 	int live_chip_sel = -1, live_mcu_mode = -1;
 	bool live_probed = false;
 	int eff_chip_sel = cfg.chip_sel;
-	if (eff_chip_sel < 0) {
-		live_probed = true;
-		if (probe_live_bosa_i2c(bus, &live_chip_sel, &live_mcu_mode))
-			eff_chip_sel = live_chip_sel;
-	}
 
-	bool want_epon = detect_want_epon_mode();
 	struct calib_target tgt;
 	memset(&tgt, 0, sizeof(tgt));
 	tgt.mnt_idx = -1;
@@ -1536,6 +1621,7 @@ int zte_pon_calibrate_main(int argc, char **argv)
 					       chip_name_from_sel(live_chip_sel),
 					       "eeprom", mounts[0].part_idx,
 					       mounts[0].part_name, "i2c-eeprom",
+					       req_mode, false,
 					       bus, 0, apd_head, a2_60, true);
 			goto out_cleanup;
 		}
@@ -1545,12 +1631,14 @@ int zte_pon_calibrate_main(int argc, char **argv)
 		write_calib_state_file("missing",
 				       chip_name_from_sel(eff_chip_sel >= 0 ? eff_chip_sel : live_chip_sel),
 				       "none", mounts[0].part_idx, mounts[0].part_name,
-				       mounts[0].dir, bus, 0, apd_head, a2_60, false);
+				       format_calib_source_display(mounts[0].dir, mounts[0].dir),
+				       req_mode, false, bus, 0, apd_head, a2_60, false);
 		exit_rc = 1;
 		goto out_cleanup;
 	}
 
 	const struct calib_mount *src_mnt = &mounts[tgt.mnt_idx];
+	const char *src_disp = format_calib_source_display(tgt.src_path, src_mnt->dir);
 
 	/* 4. Binary 1028B / 1024B path (F7005MV3 GN28L96 / G7615 GN28L95) */
 	if (tgt.kind == CALIB_TARGET_BIN) {
@@ -1563,7 +1651,7 @@ int zte_pon_calibrate_main(int argc, char **argv)
 				 (bres.already_calibrated ? "already_calibrated" : "applied");
 		write_calib_state_file(st, chip, "bin",
 				       src_mnt->part_idx, src_mnt->part_name,
-				       tgt.src_path, bus,
+				       src_disp, req_mode, tgt.used_fallback, bus,
 				       exit_rc == 0 ? bres.wrote : 0U,
 				       bres.apd_head, bres.a2_60, false);
 		goto out_cleanup;
@@ -1576,7 +1664,8 @@ int zte_pon_calibrate_main(int argc, char **argv)
 			bus, strerror(-fd));
 		write_calib_state_file("i2c_unavailable", "unknown", "none",
 				       src_mnt->part_idx, src_mnt->part_name,
-				       tgt.src_path, bus, 0, apd_head, a2_60, false);
+				       src_disp, req_mode, false,
+				       bus, 0, apd_head, a2_60, false);
 		exit_rc = 1;
 		goto out_cleanup;
 	}
@@ -1613,19 +1702,22 @@ int zte_pon_calibrate_main(int argc, char **argv)
 	if (prc == 1) {
 		write_calib_state_file("already_calibrated", chip_used, fmt_used,
 				       src_mnt->part_idx, src_mnt->part_name,
-				       tgt.src_path, bus, wrote, apd_head, a2_60, true);
+				       src_disp, req_mode, false,
+				       bus, wrote, apd_head, a2_60, true);
 		exit_rc = 0;
 	} else if (prc == 0 && wrote > 0U) {
 		write_calib_state_file("applied", chip_used, fmt_used,
 				       src_mnt->part_idx, src_mnt->part_name,
-				       tgt.src_path, bus, wrote, apd_head, a2_60, true);
+				       src_disp, req_mode, false,
+				       bus, wrote, apd_head, a2_60, true);
 		exit_rc = 0;
 	} else {
 		fprintf(stderr, "zte-pon-calibrate: %s calibration failed (rc=%d, wrote=%u)\n",
 			chip_used, prc, (unsigned int)wrote);
 		write_calib_state_file("failed", chip_used, fmt_used,
 				       src_mnt->part_idx, src_mnt->part_name,
-				       tgt.src_path, bus, wrote, apd_head, a2_60, false);
+				       src_disp, req_mode, false,
+				       bus, wrote, apd_head, a2_60, false);
 		exit_rc = 1;
 	}
 
