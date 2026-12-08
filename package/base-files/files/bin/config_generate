@@ -163,7 +163,11 @@ generate_network() {
 		static)
 			local ipad netm prefix
 			case "$1" in
-				lan) ipad=${ipaddr:-"192.168.1.1"} ;;
+				# ZWRT: 192.168.1.1 collides with the CPE/modem most
+				# carriers ship, which is left in place (bridged
+				# PPPoE) and still reachable on the WAN side. Default
+				# to 192.168.5.1 so LAN and WAN never share a subnet.
+				lan) ipad=${ipaddr:-"192.168.5.1"} ;;
 				*) ipad=${ipaddr:-"192.168.$((addr_offset++)).1"} ;;
 			esac
 

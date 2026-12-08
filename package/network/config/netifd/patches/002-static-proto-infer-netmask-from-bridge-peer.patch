@@ -1,0 +1,38 @@
+From: ZWRT <dev@zwrt.local>
+Subject: [PATCH] static: fall back to /24 when a static IPv4 address carries no netmask
+
+A static IPv4 address configured as a bare address without `option netmask`
+(e.g. `uci set network.lan.ipaddr=192.168.5.1`) used to be applied as a /32.
+On a bridge that leaves the interface up and DHCP still answering, while the
+host has no connected route for 192.168.5.0/24 and answers nothing: ARP for
+the gateway never resolves, so the whole LAN looks dead even though every
+status field reads "up".
+
+Users hit this from LuCI: editing the "IPv4 address" widget on a section that
+was generated with CIDR notation makes static.js rewrite the value as a plain
+address and drop the prefix, so the stored `ipaddr` loses its `/24`.
+
+Treat a bare IPv4 address as a /24 unless an explicit netmask or an address
+carrying its own prefix says otherwise. That matches what config_generate
+writes, what dnsmasq assumes for the served subnet, and the placeholder LuCI
+shows.
+
+--- a/proto.c
++++ b/proto.c
+@@ -412,7 +412,15 @@ proto_apply_static_ip_settings(struct interface *iface, struct blob_attr *attr)
+ 	struct blob_attr *tb[__OPT_MAX];
+ 	struct blob_attr *cur;
+ 	const char *error;
+-	unsigned int netmask = 32;
++	/*
++	 * A bare address without a netmask used to become a /32, which on a
++	 * bridge yields an interface that is up and answers DHCP but has no
++	 * connected route, i.e. a LAN that looks dead. Default to /24, the
++	 * same value config_generate writes and dnsmasq assumes. An address
++	 * that carries its own prefix, or an explicit netmask option, still
++	 * overrides this in parse_ip_and_netmask().
++	 */
++	unsigned int netmask = 24;
+ 	bool ip6deprecated;
+ 	int n_v4 = 0, n_v6 = 0;
+ 	struct in_addr bcast = {0,}, ptp = {0,};

@@ -4,7 +4,7 @@
 # （改上游文件会在同步 fxfall/ZWRT 时产生冲突，新增目录不会）。
 #
 # 安装两条 uci-defaults（首次启动执行一次后自删）：
-#   99-zz-zwrt-theme    默认主题设为 Argon
+#   99-zz-zwrt-theme    默认主题设为 Vantage
 #   99-zz-zwrt-fwupdate 固件更新源指向本 fork 的 GitHub Releases
 
 include $(TOPDIR)/rules.mk
@@ -19,14 +19,15 @@ include $(INCLUDE_DIR)/package.mk
 define Package/zwrt-local
   SECTION:=base
   CATEGORY:=Base system
-  TITLE:=ZWRT fork-local defaults (Argon theme, fwupdate repo)
+  TITLE:=ZWRT fork-local defaults (Vantage theme, fwupdate repo)
   PKGARCH:=all
 endef
 
 define Package/zwrt-local/description
  Fork-local defaults for this build:
-  * select luci-theme-argon as the default theme, overriding the
-    luci-theme-design unit that otherwise wins on first boot;
+  * select luci-theme-vantage as the default theme, overriding the
+    luci-theme-design / luci-theme-bootstrap units that otherwise win
+    on first boot;
   * point fwupdate at this fork's releases instead of the
     cnjn/immortalwrt default inherited from upstream.
  Both are plain uci-defaults, so they only seed first-boot defaults and

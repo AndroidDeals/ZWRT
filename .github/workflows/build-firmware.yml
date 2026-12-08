@@ -226,7 +226,7 @@ jobs:
           esac
 
           # 必选包：被 defconfig 丢弃就说明依赖不满足，直接失败
-          REQUIRED="luci-theme-argon fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-prism luci-app-ksmbd $DRIVERS"
+          REQUIRED="luci-theme-vantage luci-app-vantage fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-prism luci-app-ksmbd luci-app-ap-modem kmod-veth $DRIVERS"
           fail=0
           for p in $REQUIRED; do
             if ! grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
@@ -278,7 +278,7 @@ jobs:
           {
             echo "### 配置"
             echo '```'
-            grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(dae|luci-app-dae|luci-theme-argon|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
+            grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(dae|luci-app-dae|luci-theme-vantage|luci-app-vantage|luci-app-ap-modem|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
             echo '```'
             [ -n "$dropped" ] && echo "> 可选包丢弃:$dropped"
           } >> $GITHUB_STEP_SUMMARY

@@ -1,17 +1,35 @@
 #!/bin/sh
 #
-# 默认主题设为 Argon。
+# 默认主题设为 Vantage。
 #
-# 为什么要这条：luci-theme-argon 和 luci-theme-design 都带 uci-defaults，
-# 分别叫 30_luci-theme-argon / 30_luci-theme-design，按文件名排序执行，
-# design 在后，会把 luci.main.mediaurlbase 覆盖回 /luci-static/design。
-# 用 99-zz- 前缀保证本脚本最后执行。
+# 为什么要这条：luci-theme-vantage 自带 30_luci-theme-vantage，它只在
+# "luci.themes.Vantage 还没登记过" 的首装场景才把 mediaurlbase 指过去；
+# 而 luci-theme-design、luci-theme-bootstrap 也会在首启写入自己的 uci-defaults，
+# 谁最后执行谁生效。用 99-zz- 前缀保证本脚本最后跑，把结果钉死成 Vantage。
+#
+# 用户之后在 LuCI 里换主题不受影响：本脚本只在 mediaurlbase 仍指向
+# 其它已知默认主题时才改写，用户自己选过的值保持原样。
 
-[ -d /www/luci-static/argon ] || exit 0
+[ -d /www/luci-static/vantage ] || exit 0
+
+current="$(uci -q get luci.main.mediaurlbase)"
+
+case "$current" in
+	/luci-static/vantage)
+		# 已经是目标值，只补登记项
+		;;
+	""|/luci-static/design|/luci-static/bootstrap|/luci-static/argon)
+		# 空值或其它主题的出厂默认，收敛到 Vantage
+		uci -q set luci.main.mediaurlbase=/luci-static/vantage
+		;;
+	*)
+		# 用户显式选过别的主题，尊重它
+		exit 0
+		;;
+esac
 
 uci -q batch <<-EOF
-	set luci.themes.Argon=/luci-static/argon
-	set luci.main.mediaurlbase=/luci-static/argon
+	set luci.themes.Vantage=/luci-static/vantage
 	commit luci
 EOF
 

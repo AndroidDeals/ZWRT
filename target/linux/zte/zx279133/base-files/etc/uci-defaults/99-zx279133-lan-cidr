@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Normalise the LAN address to CIDR notation.
+#
+# A static IPv4 address may be written either as `192.168.5.1` plus
+# `option netmask 255.255.255.0`, or as a single `192.168.5.1/24`. The
+# generated config always uses the latter, but editing the address in LuCI
+# can drop the prefix, and a section left as a bare address used to be
+# applied as /32 (a bridge that answers DHCP but routes nothing).
+#
+# netifd now falls back to /24 for a bare address, but keeping the stored
+# value in CIDR form makes the LuCI field, `network.lan.netmask` and the
+# generated dnsmasq range all agree. Only touch a bare address that has no
+# explicit netmask, and only the LAN: WAN and user-defined sections are
+# left exactly as they were written.
+
+[ -f /etc/config/network ] || exit 0
+
+. /lib/functions.sh || exit 0
+
+fix_lan_addr() {
+	local section="$1"
+	local ipaddr netmask
+
+	[ "$section" = "lan" ] || return 0
+
+	config_get ipaddr "$section" ipaddr
+	config_get netmask "$section" netmask
+
+	[ -n "$ipaddr" ] || return 0
+	[ -n "$netmask" ] && return 0
+
+	case "$ipaddr" in
+	*/*) return 0 ;;
+	esac
+
+	uci -q set "network.lan.ipaddr=$ipaddr/24"
+	uci -q commit network
+}
+
+config_load network
+config_foreach fix_lan_addr interface
+
+exit 0
