@@ -85,11 +85,11 @@
 +
 +	if (likely(!(meta3 & hint_mask))) {
 +		eth->tun_diag.nohint++;
-+		return false;
+ 		return false;
 +	}
 +	if (unlikely(!ctx->dev_count)) {
 +		eth->tun_diag.nocontext++;
- 		return false;
++		return false;
 +	}
  
  	if (eth->multi_port_mode) {
@@ -103,9 +103,9 @@
  		if ((source_port == 0) || source_port >= 32 ||
  		    !(ctx->lan_port_mask & BIT(source_port)) ||
  		    zx279133_is_pon_hw_port(eth, source_port) ||
-@@ -739,22 +775,49 @@
- 	} else {
+@@ -740,37 +776,61 @@
  		u16 vport = zx279133_idm_rx_lan_vport(word1);
+ 		u16 eth_proto;
  
 -		if (queue >= ZX279133_LAN_RX_QUEUE_COUNT || !vport ||
 -		    !(ctx->dsa_vport_mask &
@@ -148,22 +148,35 @@
 +		}
  		rx_ndev = eth->lan_ndev;
  		meta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);
--		if ((meta0_hi & 0xf000U) == 0x4000U)
-+		if ((meta0_hi & 0xf000U) == 0x4000U) {
+ 		if ((meta0_hi & 0xf000U) == 0x4000U) {
  			is_v6 = false;
--		else if ((meta0_hi & 0xf000U) == 0x6000U)
-+		} else if ((meta0_hi & 0xf000U) == 0x6000U) {
+ 			l3_offset = 10;
++			eth->tun_diag.d_pass++;
+ 		} else if ((meta0_hi & 0xf000U) == 0x6000U) {
  			is_v6 = true;
--		else
-+		} else {
-+			eth->tun_diag.d_l3++;
- 			return false;
-+		}
-+		eth->tun_diag.d_pass++;
- 		l3_offset = 10;
+ 			l3_offset = 10;
++			eth->tun_diag.d_pass++;
+ 		} else {
+-			/* SR1010 DSA delivers a full Ethernet frame: metadata[0]
+-			 * carries the IDM punt reason, not the L3 prefix. Parse
+-			 * the L2 header that is actually in the buffer.
+-			 */
+ 			eth_proto = get_unaligned_be16((const u8 *)data + 12);
+ 			if (eth_proto == ETH_P_IP) {
+ 				is_v6 = false;
+ 			} else if (eth_proto == ETH_P_IPV6) {
+ 				is_v6 = true;
+ 			} else {
++				eth->tun_diag.d_l3++;
+ 				return false;
+ 			}
+ 			meta0_hi = get_unaligned_be16((const u8 *)data + ETH_HLEN);
+ 			l3_offset = ETH_HLEN;
++			eth->tun_diag.d_pass++;
+ 		}
  	}
  
-@@ -762,8 +825,10 @@
+@@ -778,8 +838,10 @@
  		return false;
  	if (unlikely(ctx->has_lan_gw_mac &&
  		     !ether_addr_equal(data, ctx->lan_gw_mac) &&

@@ -1,0 +1,44 @@
+--- a/drivers/net/ethernet/zte/zx279133-idm.c
++++ b/drivers/net/ethernet/zte/zx279133-idm.c
+@@ -738,6 +738,7 @@
+ 		l3_offset = ETH_HLEN;
+ 	} else {
+ 		u16 vport = zx279133_idm_rx_lan_vport(word1);
++		u16 eth_proto;
+ 
+ 		if (queue >= ZX279133_LAN_RX_QUEUE_COUNT || !vport ||
+ 		    !(ctx->dsa_vport_mask &
+@@ -749,13 +750,28 @@
+ 			return false;
+ 		rx_ndev = eth->lan_ndev;
+ 		meta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);
+-		if ((meta0_hi & 0xf000U) == 0x4000U)
++		if ((meta0_hi & 0xf000U) == 0x4000U) {
+ 			is_v6 = false;
+-		else if ((meta0_hi & 0xf000U) == 0x6000U)
++			l3_offset = 10;
++		} else if ((meta0_hi & 0xf000U) == 0x6000U) {
+ 			is_v6 = true;
+-		else
+-			return false;
+-		l3_offset = 10;
++			l3_offset = 10;
++		} else {
++			/* SR1010 DSA delivers a full Ethernet frame: metadata[0]
++			 * carries the IDM punt reason, not the L3 prefix. Parse
++			 * the L2 header that is actually in the buffer.
++			 */
++			eth_proto = get_unaligned_be16((const u8 *)data + 12);
++			if (eth_proto == ETH_P_IP) {
++				is_v6 = false;
++			} else if (eth_proto == ETH_P_IPV6) {
++				is_v6 = true;
++			} else {
++				return false;
++			}
++			meta0_hi = get_unaligned_be16((const u8 *)data + ETH_HLEN);
++			l3_offset = ETH_HLEN;
++		}
+ 	}
+ 
+ 	if (unlikely(is_multicast_ether_addr(data) || !is_valid_ether_addr(data)))
