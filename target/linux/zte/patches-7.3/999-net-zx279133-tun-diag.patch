@@ -1,0 +1,202 @@
+--- a/drivers/net/ethernet/zte/zx279133.h
++++ b/drivers/net/ethernet/zte/zx279133.h
+@@ -863,6 +863,32 @@
+ 	struct zx279133_tun_ip4_cidr bypass_ips[ZX279133_TUN_MAX_BYPASS_IPS];
+ };
+ 
++/* Per-condition admission counters for the npu_tun fast path. */
++struct zx279133_tun_diag {
++	u64 in;
++	u64 nohint;
++	u64 nocontext;
++	u64 nonlan;
++	u64 lan;
++	u64 d_queue;
++	u64 d_vport0;
++	u64 d_mask;
++	u64 d_wan;
++	u64 d_dsa;
++	u64 d_ndev;
++	u64 d_len;
++	u64 d_l3;
++	u64 d_gw_miss;
++	u64 d_pass;
++	u16 last_queue;
++	u16 last_vport;
++	u16 last_len;
++	u32 last_word1;
++	u32 last_meta0;
++	u32 last_meta3;
++	u32 last_pkt[4];
++};
++
+ /*
+  * What a flow needs from the WANID entry its fast response selects: the
+  * source MAC of every frame the flow sends, the source-NAT address (0 when
+@@ -1189,6 +1215,7 @@
+ 	atomic64_t rx_esp_hash_packets;
+ 	struct zx279133_tun_cfg tun_cfg;
+ 	struct zx279133_tun_ctx __rcu *tun_ctx;
++	struct zx279133_tun_diag tun_diag;
+ 	u32 tun_ctx_seq;
+ 	struct notifier_block tun_netdev_nb;
+ 	struct notifier_block tun_inetaddr_nb;
+--- a/drivers/net/ethernet/zte/zx279133-idm.c
++++ b/drivers/net/ethernet/zte/zx279133-idm.c
+@@ -675,6 +675,32 @@
+ 	}
+ }
+ 
++static void zx279133_idm_rx_tun_diag(struct zx279133_eth *eth,
++				    unsigned int queue, u32 word1, u16 vport,
++				    const struct zx279133_idm_desc *desc,
++				    const void *data, u16 len)
++{
++	struct zx279133_tun_diag *d = &eth->tun_diag;
++
++	if (queue >= ZX279133_LAN_RX_QUEUE_COUNT) {
++		d->nonlan++;
++		return;
++	}
++	d->lan++;
++	if (len < 16)
++		return;
++	d->last_queue = queue;
++	d->last_vport = vport;
++	d->last_len = len;
++	d->last_word1 = word1;
++	d->last_meta0 = le32_to_cpu(READ_ONCE(desc->metadata[0]));
++	d->last_meta3 = le32_to_cpu(READ_ONCE(desc->metadata[3]));
++	d->last_pkt[0] = get_unaligned_be32((const u8 *)data);
++	d->last_pkt[1] = get_unaligned_be32((const u8 *)data + 4);
++	d->last_pkt[2] = get_unaligned_be32((const u8 *)data + 8);
++	d->last_pkt[3] = get_unaligned_be32((const u8 *)data + 12);
++}
++
+ static bool zx279133_idm_rx_try_tun(struct zx279133_eth *eth,
+ 				    const struct zx279133_tun_ctx *ctx,
+ 				    bool secondary, unsigned int queue,
+@@ -698,8 +724,16 @@
+ 	bool is_v6, csum_valid = false, route_hit = false;
+ 	bool has_tun_hint = !!(meta3 & ZX279133_PPU_META3_TUN_HINT);
+ 
+-	if (likely(!(meta3 & hint_mask)) || unlikely(!ctx->dev_count))
++	eth->tun_diag.in++;
++
++	if (likely(!(meta3 & hint_mask))) {
++		eth->tun_diag.nohint++;
++		return false;
++	}
++	if (unlikely(!ctx->dev_count)) {
++		eth->tun_diag.nocontext++;
+ 		return false;
++	}
+ 
+ 	if (eth->multi_port_mode) {
+ 		u8 source_port = (word1 >> 16) & 0x3f;
+@@ -709,6 +743,8 @@
+ 		    (source_port == ZX279133_ZX201_UNI_PORT ||
+ 		     source_port == ZX279133_ZX201_RJ45_RX_PORT))
+ 			source_port = eth->primary_hw_port;
++		zx279133_idm_rx_tun_diag(eth, queue, word1, source_port, desc,
++					 data, len);
+ 		if ((source_port == 0) || source_port >= 32 ||
+ 		    !(ctx->lan_port_mask & BIT(source_port)) ||
+ 		    zx279133_is_pon_hw_port(eth, source_port) ||
+@@ -739,22 +775,49 @@
+ 	} else {
+ 		u16 vport = zx279133_idm_rx_lan_vport(word1);
+ 
+-		if (queue >= ZX279133_LAN_RX_QUEUE_COUNT || !vport ||
+-		    !(ctx->dsa_vport_mask &
+-		      BIT(vport - ZX279133_LAN_TRANSPORT_VID_MIN)) ||
+-		    test_bit(vport - ZX279133_LAN_TRANSPORT_VID_MIN,
+-			     &eth->lan_wan_vports) ||
+-		    !READ_ONCE(eth->lan_dsa_active) || !eth->lan_ndev ||
+-		    !netif_running(eth->lan_ndev) || len < 10 + 28)
++		zx279133_idm_rx_tun_diag(eth, queue, word1, vport, desc, data,
++					 len);
++		if (queue >= ZX279133_LAN_RX_QUEUE_COUNT) {
++			eth->tun_diag.d_queue++;
+ 			return false;
++		}
++		if (!vport) {
++			eth->tun_diag.d_vport0++;
++			return false;
++		}
++		if (!(ctx->dsa_vport_mask &
++		      BIT(vport - ZX279133_LAN_TRANSPORT_VID_MIN))) {
++			eth->tun_diag.d_mask++;
++			return false;
++		}
++		if (test_bit(vport - ZX279133_LAN_TRANSPORT_VID_MIN,
++			     &eth->lan_wan_vports)) {
++			eth->tun_diag.d_wan++;
++			return false;
++		}
++		if (!READ_ONCE(eth->lan_dsa_active) || !eth->lan_ndev) {
++			eth->tun_diag.d_dsa++;
++			return false;
++		}
++		if (!netif_running(eth->lan_ndev)) {
++			eth->tun_diag.d_ndev++;
++			return false;
++		}
++		if (len < 10 + 28) {
++			eth->tun_diag.d_len++;
++			return false;
++		}
+ 		rx_ndev = eth->lan_ndev;
+ 		meta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);
+-		if ((meta0_hi & 0xf000U) == 0x4000U)
++		if ((meta0_hi & 0xf000U) == 0x4000U) {
+ 			is_v6 = false;
+-		else if ((meta0_hi & 0xf000U) == 0x6000U)
++		} else if ((meta0_hi & 0xf000U) == 0x6000U) {
+ 			is_v6 = true;
+-		else
++		} else {
++			eth->tun_diag.d_l3++;
+ 			return false;
++		}
++		eth->tun_diag.d_pass++;
+ 		l3_offset = 10;
+ 	}
+ 
+@@ -762,8 +825,10 @@
+ 		return false;
+ 	if (unlikely(ctx->has_lan_gw_mac &&
+ 		     !ether_addr_equal(data, ctx->lan_gw_mac) &&
+-		     !ether_addr_equal(data, rx_ndev->dev_addr)))
++		     !ether_addr_equal(data, rx_ndev->dev_addr))) {
++		eth->tun_diag.d_gw_miss++;
+ 		goto out_maybe_fallback;
++	}
+ 
+ 	avail_len = len - l3_offset;
+ 	l3_tail = (const u8 *)data + l3_offset + 2;
+--- a/drivers/net/ethernet/zte/zx279133-main.c
++++ b/drivers/net/ethernet/zte/zx279133-main.c
+@@ -1351,6 +1351,22 @@
+ 		&v6_pref, eth->tun_cfg.v6_plen, bp_ports, bp_ips,
+ 		xmit_pkts, xmit_bytes, csum_valid, route_hits, bypass_hits,
+ 		ring_drops, fallbacks);
++	if (len > 0)
++		len += sysfs_emit_at(buf, len,
++			"tun_diag in=%llu nohint=%llu nocontext=%llu nonlan=%llu lan=%llu q=%llu vport0=%llu mask=%llu wan=%llu dsa=%llu ndev=%llu len=%llu l3=%llu pass=%llu gwmiss=%llu last q=%u vport=%u len=%u word1=%08x meta0=%08x meta3=%08x pkt=%08x.%08x.%08x.%08x\n",
++			eth->tun_diag.in, eth->tun_diag.nohint,
++			eth->tun_diag.nocontext, eth->tun_diag.nonlan,
++			eth->tun_diag.lan, eth->tun_diag.d_queue,
++			eth->tun_diag.d_vport0, eth->tun_diag.d_mask,
++			eth->tun_diag.d_wan, eth->tun_diag.d_dsa,
++			eth->tun_diag.d_ndev, eth->tun_diag.d_len,
++			eth->tun_diag.d_l3, eth->tun_diag.d_pass,
++			eth->tun_diag.d_gw_miss, eth->tun_diag.last_queue,
++			eth->tun_diag.last_vport, eth->tun_diag.last_len,
++			eth->tun_diag.last_word1, eth->tun_diag.last_meta0,
++			eth->tun_diag.last_meta3, eth->tun_diag.last_pkt[0],
++			eth->tun_diag.last_pkt[1], eth->tun_diag.last_pkt[2],
++			eth->tun_diag.last_pkt[3]);
+ 	rcu_read_unlock();
+ 	mutex_unlock(&eth->datapath_lock);
+ 	return len;
