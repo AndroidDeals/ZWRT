@@ -15,14 +15,14 @@ name: Sync upstream (fxfall/ZWRT)
 
 on:
   schedule:
-    # 每 4 小时检查一次（UTC 时间）
-    - cron: '17 */2 * * *'
+    # 每天检查一次（UTC 03:23 = 北京时间 11:23）
+    - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
       build:
-        description: '同步后是否自动触发固件构建'
+        description: '同步后是否自动触发固件构建（默认关闭，固件在本机构建）'
         type: boolean
-        default: true
+        default: false
       force_build:
         description: '即使上游没有新提交也强制触发一次构建'
         type: boolean
@@ -109,7 +109,7 @@ jobs:
 
       - name: Dispatch firmware build
         if: |
-          inputs.build != false && (steps.cmp.outputs.changed == 'true' || inputs.force_build == true)
+          inputs.build == true && (steps.cmp.outputs.changed == 'true' || inputs.force_build == true)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
