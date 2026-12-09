@@ -2669,13 +2669,23 @@ static bool gn28l97_luts_match(int fd, const uint8_t blob[1024])
 
 static bool gn28l96_blob_matches(int fd, const uint8_t blob[1024])
 {
-	uint8_t p80[32], p81[9], a2_60[10];
+	uint8_t p80[48], p81[9], a2_60[10];
 
 	if (!gn28l97_luts_match(fd, blob))
 		return false;
+	/*
+	 * On GN28L97, Page 0x80 0x8e..0x99 hold live closed-loop DAC values
+	 * (e.g. 0x92..0x93), 0xa1 is forced to 0x00 by OEM init_GN25L95, and
+	 * 0xa6 reports live RX_LOS status (0x00 lit vs 0x01 dark). Compare
+	 * only the static configuration slices so calibrated chips do not
+	 * falsely mismatch and re-flash on every check.
+	 */
 	if (gn28l96_select_page(fd, 0x80U, 5000U) != 0 ||
 	    i2c_reg_read(fd, 0x51U, 0x80U, p80, sizeof(p80)) != 0 ||
-	    memcmp(p80, blob + 0x200, sizeof(p80)) != 0)
+	    memcmp(p80 + 0x00, blob + 0x200, 14U) != 0 ||
+	    memcmp(p80 + 0x1a, blob + 0x21a, 7U) != 0 ||
+	    memcmp(p80 + 0x22, blob + 0x222, 4U) != 0 ||
+	    memcmp(p80 + 0x27, blob + 0x227, 9U) != 0)
 		return false;
 	if (gn28l96_select_page(fd, 0x81U, 5000U) != 0 ||
 	    i2c_reg_read(fd, 0x51U, 0x8cU, p81, sizeof(p81)) != 0 ||
@@ -3041,6 +3051,8 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 		bool chip_detected = gn28l96_detect_chip_name(fd, chip_name,
 							   sizeof(chip_name),
 							   &saved_page);
+		bool is_gn28l97 = gn28l97_blob ||
+				  (chip_detected && strcmp(chip_name, "GN28L97") == 0);
 		if (gn28l97_blob && (!chip_detected || strcmp(chip_name, "GN28L97"))) {
 			fprintf(stderr, "zte-ponctl: cannot verify GN28L97 optical chip on %s\n",
 				i2c_dev);
@@ -3080,7 +3092,7 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 		}
 
 		/* 1. GN28L97 accepts the four password bytes in a single write. */
-		if (gn28l97_blob) {
+		if (is_gn28l97) {
 			uint8_t password[] = { 0x7bU, 0xffU, 0xffU, 0xffU, 0xffU };
 
 			ret = i2c_write_delay(fd, 0x51U, password, sizeof(password), 200000U);
@@ -3092,6 +3104,18 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 			if (!ret)
 				usleep(200000U);
 		}
+		/*
+		 * OEM GN28L96.ko:bob_init clears Page 0x81 reg 0x8d (EEPROM_CTRL_1)
+		 * to 0 before modifying calibrated pages and re-enables 0x8d=0x01
+		 * only at final commit. Ensure warm --force re-calibration starts
+		 * with 0x8d=0x00.
+		 */
+		if (!ret)
+			ret = gn28l96_select_page(fd, 0x81U, 5000U);
+		if (!ret)
+			ret = i2c_write_reg_delay(fd, 0x51U, 0x8dU, 0x00U, 10000U);
+		if (!ret)
+			ret = gn28l96_select_page(fd, 0x00U, 5000U);
 
 		/* 2. A0h (0x50:0x00..0xff): probe first; skip NACK on EEPROM-less BOSA */
 		if (!ret && i2c_reg_read(fd, 0x50U, 0x00U, &probe_a0, 1U) == 0) {
@@ -3183,10 +3207,14 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 		if (!ret)
 			ret = gn28l96_select_page(fd, 0x81U, 5000U);
 		for (r = 0x80; r <= 0xff && !ret; r++) {
+			uint8_t v = blob[0x280 + (r - 0x80)];
+
 			if (!gn28l96_page81_writable((uint8_t)r))
 				continue;
-			ret = i2c_write_reg_delay(fd, 0x51U, (uint8_t)r,
-						  blob[0x280 + (r - 0x80)], 3000U);
+			/* Hold EEPROM_CTRL_1 (0x8d) at 0 until Step 12 final commit. */
+			if (r == 0x8d)
+				v = 0x00U;
+			ret = i2c_write_reg_delay(fd, 0x51U, (uint8_t)r, v, 3000U);
 			if (!ret)
 				wrote++;
 		}
@@ -3232,7 +3260,7 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 							  3000U);
 			}
 		}
-		if (!ret && gn28l97_blob && !gn28l97_luts_match(fd, blob)) {
+		if (!ret && is_gn28l97 && !gn28l97_luts_match(fd, blob)) {
 			fprintf(stderr, "zte-ponctl: GN28L97 Bias/APD LUT readback mismatch\n");
 			ret = -EIO;
 		}
@@ -3244,18 +3272,38 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 			ret = gn28l96_select_page(fd, 0x02U, 5000U);
 		if (!ret)
 			ret = gn28l96_select_page(fd, 0x00U, 5000U);
-		for (r = 0x7b; r <= 0x7e && !ret; r++)
-			ret = i2c_write_reg_delay(fd, 0x51U, (uint8_t)r, 0xffU, 3000U);
+		if (!ret) {
+			if (is_gn28l97) {
+				uint8_t password[] = { 0x7bU, 0xffU, 0xffU, 0xffU, 0xffU };
+
+				ret = i2c_write_delay(fd, 0x51U, password,
+						      sizeof(password), 3000U);
+			} else {
+				for (r = 0x7b; r <= 0x7e && !ret; r++)
+					ret = i2c_write_reg_delay(fd, 0x51U,
+								  (uint8_t)r,
+								  0xffU, 3000U);
+			}
+		}
 		if (!ret)
 			ret = gn28l96_select_page(fd, 0x81U, 10000U);
 		if (!ret)
 			ret = i2c_write_reg_delay(fd, 0x51U, 0x8dU, 0x01U, 10000U);
 		if (!ret) {
-			(void)gn28l96_select_page(fd, 0x00U, 50000U);
+			uint8_t cur6e = 0;
+
+			(void)gn28l96_select_page(fd, 0x00U, 10000U);
+			/* OEM GN28L96.ko:bob_init @ 0x2cc8..0x2ce8 final soft-TX clear */
+			if (i2c_reg_read(fd, 0x51U, 0x6eU, &cur6e, 1U) == 0 &&
+			    (cur6e & 0x40U))
+				(void)i2c_write_reg_delay(fd, 0x51U, 0x6eU,
+							  (uint8_t)(cur6e & ~0x40U),
+							  3000U);
+			usleep(50000U);
 			(void)i2c_reg_read(fd, 0x51U, 0x60U, a2_60, sizeof(a2_60));
 		}
 
-		if (ret && gn28l97_blob && gn28l96_select_page(fd, saved_page, 5000U))
+		if (ret && is_gn28l97 && gn28l96_select_page(fd, saved_page, 5000U))
 			fprintf(stderr, "zte-ponctl: cannot restore GN28L97 page 0x%02x\n",
 				saved_page);
 		close(fd);
