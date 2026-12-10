@@ -4,7 +4,7 @@
 		"order": 99,
 		"action": {
 			"type": "view",
-			"path": "ap_modem"
+			"path": "network/ap_modem"
 		},
 		"depends": {
 			"acl": [ "luci-app-ap-modem" ],

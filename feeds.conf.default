@@ -3,3 +3,4 @@ src-git luci https://github.com/fxfall/luci.git^960e733f62e13134ecd935bd73a9f36a
 src-git routing https://github.com/openwrt/routing.git^bfe1c696846e6c5bf69df97d155f639879cf9729
 src-git telephony https://github.com/openwrt/telephony.git^c58ec5a6703966dcccb53d0919698c8aba3a9ef5
 src-git zte_mesh https://github.com/cnjn/zte-mesh.git^0df93c7f4255462b47aee233e7c9683f650a6fe9
+src-git daeuniverse https://github.com/QiuSimons/luci-app-daeuniverse.git^4c2ef0a2ac045ead3eaee61b6e70cc1594d86e2d

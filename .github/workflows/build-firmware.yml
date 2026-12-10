@@ -2,7 +2,7 @@
 #
 # SR1010 (星云MAX) 定制打包：
 #   ZWRT 最新源码 + cnjn 的独家定制（configs/sr1010-zwrt-cnjn.config + zte_mesh feed）
-#   + fork 本地默认值（package/zwrt-local：Argon 主题、fwupdate 指向本仓库）
+#   + MaoFan 默认主题与 fork 固件更新源
 #
 # 触发：
 #   1. upstream-sync.yml 在上游有新提交时 workflow_dispatch；
@@ -167,6 +167,7 @@ jobs:
 
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          ./scripts/feeds uninstall luci-app-syncdial
 
           : > .config
           {
@@ -226,8 +227,19 @@ jobs:
           esac
 
           # 必选包：被 defconfig 丢弃就说明依赖不满足，直接失败
-          REQUIRED="luci-theme-vantage luci-app-vantage fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-prism luci-app-ksmbd luci-app-ap-modem kmod-veth $DRIVERS"
+          REQUIRED="luci-theme-vantage luci-app-vantage luci-i18n-vantage-zh-cn luci-i18n-vantage-theme-zh-cn fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-ksmbd luci-app-ap-modem luci-i18n-ap-modem-zh-cn kmod-veth $DRIVERS"
+          if grep -qx 'CONFIG_PACKAGE_luci-app-daeuniverse=y' "$CONFIG_FRAGMENT"; then
+            REQUIRED="$REQUIRED luci-app-daeuniverse honk kmod-sched-bpf kmod-nft-queue"
+            grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
+          fi
           fail=0
+          if grep -qx 'CONFIG_PACKAGE_luci-theme-maofan=y' "$CONFIG_FRAGMENT"; then
+            REQUIRED="$REQUIRED luci-theme-maofan luci-app-maofan maofan-data"
+          fi
+          if grep -E '^CONFIG_PACKAGE_([^=]*(mwan3|syncdial)|shellsync|luci-theme-design|luci-app-prism[^=]*|dae|luci-app-dae)=[ym]$' .config; then
+            echo '::error::Excluded packages were selected'
+            fail=1
+          fi
           for p in $REQUIRED; do
             if ! grep -qx "CONFIG_PACKAGE_${p}=y" .config; then
               echo "::error::必选包 ${p} 被 defconfig 丢弃（依赖不满足）"
@@ -278,7 +290,7 @@ jobs:
           {
             echo "### 配置"
             echo '```'
-            grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(dae|luci-app-dae|luci-theme-vantage|luci-app-vantage|luci-app-ap-modem|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
+            grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(luci-theme-vantage|luci-app-vantage|luci-i18n-vantage|luci-i18n-ap-modem|luci-app-ap-modem|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
             echo '```'
             [ -n "$dropped" ] && echo "> 可选包丢弃:$dropped"
           } >> $GITHUB_STEP_SUMMARY
@@ -373,7 +385,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --target "${GITHUB_REF_NAME}" \
             --title "ZWRT ${DEVICE} ${REV}" \
-            --notes "Automated build: commit ${GITHUB_SHA}, branch ${GITHUB_REF_NAME}, device ${DEVICE}, revision ${REV}, upstream ${UPSTREAM}. Includes ZWRT kernel plus the cnjn package set, ZTE mesh (zte-mesh) and the Argon theme. fwupdate inside the image points at this repository, and the asset name ${DEVICE}-${REV}.bin matches its revision rule."
+            --notes "Automated build: commit ${GITHUB_SHA}, branch ${GITHUB_REF_NAME}, device ${DEVICE}, revision ${REV}, upstream ${UPSTREAM}. Includes ZWRT kernel plus the cnjn package set, ZTE mesh (zte-mesh) and the Vantage theme. fwupdate inside the image points at this repository, and the asset name ${DEVICE}-${REV}.bin matches its revision rule."
 
       - name: Dump failure context
         if: failure()

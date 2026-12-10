@@ -58,7 +58,7 @@ Signed-off-by: OpenWrt ZTE Port <dev@openwrt.org>
 +obj-$(CONFIG_CRYPTO_DEV_ZX279133_IPSEC) += zx279133-ipsec.o
 --- /dev/null
 +++ b/drivers/crypto/zte/zx279133-ipsec.c
-@@ -0,0 +1,9282 @@
+@@ -0,0 +1,9293 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 / ZX279132 BTTL SEC adaptive multi-queue crypto & TRNG driver
@@ -323,11 +323,14 @@ Signed-off-by: OpenWrt ZTE Port <dev@openwrt.org>
 +static unsigned int coal_pkts = 16;
 +static unsigned int coal_ticks = 16;
 +static unsigned int sec_spin_us = 15;
++static bool sec_mux_event_wait;
 +static unsigned int sec_arena_kb = 1024;
 +static bool force_mux_pd0;
 +
 +module_param_named(spin_us, sec_spin_us, uint, 0644);
 +MODULE_PARM_DESC(spin_us, "PD1 (/dev/zx279133-sec & /dev/crypto) adaptive spin-poll window in us (default: 15)");
++module_param_named(mux_event_wait, sec_mux_event_wait, bool, 0644);
++MODULE_PARM_DESC(mux_event_wait, "Allow shared PD0 completion to wake SEC waiters before the timed recheck");
 +module_param(sec_arena_kb, uint, 0644);
 +MODULE_PARM_DESC(sec_arena_kb, "Default per-fd WC mmap arena size in KiB (default: 1024, range: 64..4096)");
 +module_param(force_mux_pd0, bool, 0444);
@@ -4514,7 +4517,15 @@ Signed-off-by: OpenWrt ZTE Port <dev@openwrt.org>
 +					ret = -ETIMEDOUT;
 +					break;
 +				}
-+				usleep_range(25, 60);
++				if (priv->sec_mux_pd0 && READ_ONCE(sec_mux_event_wait)) {
++					/* The shared completion tasklet wakes pd1_wq. Keep
++					 * a bounded timed poll if the interrupt is coalesced.
++					 */
++					wait_event_hrtimeout(priv->pd1_wq,
++						READ_ONCE(waiter->rem) <= 0,
++						ns_to_ktime(60 * NSEC_PER_USEC));
++				} else
++					usleep_range(25, 60);
 +			}
 +		}
 +	} else {

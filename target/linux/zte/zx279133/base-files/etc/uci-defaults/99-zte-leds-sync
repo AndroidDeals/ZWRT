@@ -17,9 +17,11 @@
 [ -s /etc/config/system ] || exit 0
 
 . /lib/functions.sh
+. /lib/functions/system.sh
 . /usr/share/libubox/jshn.sh
 
 CHANGED=0
+BOARD_NAME="$(board_name)"
 STALE_SECS=""
 BOUND_SYSFS="
 "
@@ -73,7 +75,7 @@ is_port_led_entry() {
 
 inspect_existing_led() {
 	local cfg="$1"
-	local sysfs trigger dev mode
+	local sysfs trigger dev mode name old_port new_port
 
 	config_get sysfs "$cfg" sysfs
 	config_get trigger "$cfg" trigger
@@ -90,6 +92,23 @@ inspect_existing_led() {
 	fi
 
 	mark_bound_sysfs "$sysfs"
+
+	# On Max the LED classdev still identifies the same GPIO, but the
+	# corresponding DSA interface was renumbered. Update stock bindings.
+	case "$BOARD_NAME:$trigger:$sysfs:$dev" in
+	zte,zx279133-sr1010-max:netdev:sr1010:lan[1-4]:lan[1-4])
+		old_port="${sysfs##*:}"
+		if [ "$dev" = "$old_port" ]; then
+			new_port=$((5 - ${old_port#lan}))
+			uci -q set "system.$cfg.dev=lan$new_port" || return
+			config_get name "$cfg" name
+			if [ "$name" = "LAN${old_port#lan}" ]; then
+				uci -q set "system.$cfg.name=LAN$new_port"
+			fi
+			CHANGED=1
+		fi
+		;;
+	esac
 
 	# Repair mutually incompatible netdev mode combinations that kernel
 	# ledtrig-netdev rejects with -EINVAL.

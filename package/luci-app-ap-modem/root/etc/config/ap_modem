@@ -2,9 +2,9 @@ config ap_modem 'config'
 	option enabled '0'
 
 config interface 'lan'
-	# Address on the AP's subnet, e.g. the AP is 192.168.31.1:
+	# AP 同子网上的地址，例如 AP 是 192.168.31.1：
 	# list ipaddr '192.168.31.254'
 
 config interface 'wan'
-	# Address on the CPE/modem's subnet, e.g. the modem is 192.168.1.1:
+	# 光猫同子网上的地址，例如光猫是 192.168.1.1：
 	# list ipaddr '192.168.1.254'

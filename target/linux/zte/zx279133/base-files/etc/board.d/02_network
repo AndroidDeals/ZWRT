@@ -65,7 +65,10 @@ is_dsa_router_topology() {
 }
 
 discover_dsa_lan_ports() {
-	local ports="" sw_ports="" idx def p
+	local ports="" sw_ports="" idx def p pair
+	local port_order="4:lan1 5:lan2 6:lan3 7:lan4"
+
+	[ "$(board_name)" != "zte,zx279133-sr1010-max" ] || port_order="7:lan1 6:lan2 5:lan3 4:lan4"
 
 	for cand in \
 		"$NPPT_DT/switch/ports" \
@@ -78,7 +81,7 @@ discover_dsa_lan_ports() {
 		fi
 	done
 
-	for pair in "4:lan1" "5:lan2" "6:lan3" "7:lan4"; do
+	for pair in $port_order; do
 		idx="${pair%%:*}"
 		def="${pair#*:}"
 		if [ -n "$sw_ports" ] && dt_node_enabled "$sw_ports/port@$idx"; then

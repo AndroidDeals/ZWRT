@@ -1,0 +1,24 @@
+#!/bin/sh
+# Run after the bundled themes register themselves. Migrate saved defaults
+# once and drop the stale Design entry from preserved LuCI configuration.
+[ -d /www/luci-static/maofan ] || exit 0
+
+current="$(uci -q get luci.main.mediaurlbase)"
+marker="$(uci -q get luci.main.zx279133_theme)"
+
+uci -q delete luci.themes.Design
+uci -q set luci.themes.Maofan=/luci-static/maofan || exit 1
+
+case "$current" in
+	''|/luci-static/design)
+		uci -q set luci.main.mediaurlbase=/luci-static/maofan || exit 1
+		;;
+	/luci-static/bootstrap|/luci-static/vantage)
+		if [ "$marker" != maofan-v1 ]; then
+			uci -q set luci.main.mediaurlbase=/luci-static/maofan || exit 1
+		fi
+		;;
+esac
+
+uci -q set luci.main.zx279133_theme=maofan-v1 || exit 1
+uci -q commit luci

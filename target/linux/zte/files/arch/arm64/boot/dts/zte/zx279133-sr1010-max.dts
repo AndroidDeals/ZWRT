@@ -8,6 +8,29 @@
 	compatible = "zte,zx279133-sr1010-max", "zte,zx279133";
 };
 
+/* Number the LAN sockets from the WAN socket toward the outer edge. */
+&nppt {
+	switch {
+		ports {
+			port@4 {
+				label = "lan4";
+			};
+
+			port@5 {
+				label = "lan3";
+			};
+
+			port@6 {
+				label = "lan2";
+			};
+
+			port@7 {
+				label = "lan1";
+			};
+		};
+	};
+};
+
 &spifc {
 	flash@0 {
 		partitions {

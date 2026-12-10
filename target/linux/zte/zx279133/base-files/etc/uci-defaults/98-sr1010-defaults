@@ -7,7 +7,7 @@
 
 [ "$(uci -q get system.@system[0].sr1010_defaults)" = 1 ] && exit 0
 
-# Chinese interface and Beijing time (theme is selected by 99-zx279133-theme).
+# Chinese interface and Beijing time (theme is selected by 99-zz-zx279133-theme).
 uci -q set system.@system[0].timezone='CST-8'
 uci -q set system.@system[0].zonename='Asia/Shanghai'
 uci -q set luci.main.lang='zh_cn'
