@@ -29,6 +29,7 @@ endef
 define Build/Compile
 	STAGING_DIR="$(STAGING_DIR)" \
 		HONK_TARGET_CROSS="$(TARGET_CROSS)" \
+		HONK_TOOLCHAIN_DIR="$(TOOLCHAIN_DIR)" \
 		bash $(CURDIR)/build-honk.sh "$(PKG_BUILD_DIR)"
 endef
 

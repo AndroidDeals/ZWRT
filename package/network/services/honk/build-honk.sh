@@ -45,6 +45,8 @@ export CXX_aarch64_unknown_linux_musl="${HONK_TARGET_CROSS}g++"
 export AR_aarch64_unknown_linux_musl="${HONK_TARGET_CROSS}ar"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$CC_aarch64_unknown_linux_musl"
 export CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_musl="$package_dir/musl-toolchain.cmake"
+# Use the target musl headers for C bindings, even on x86_64 build hosts.
+export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_musl="--target=$target -nostdlibinc -isystem '$HONK_TOOLCHAIN_DIR/include'"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS='-C target-feature=+crt-static -C link-self-contained=no -C link-arg=-static-libstdc++'
 sysroot=$(rustc +"$stable" --print sysroot)
 # Use the target's unwind archive without affecting host build-script linking.
