@@ -277,8 +277,20 @@ jobs:
           gh release create "$TAG" firmware-release/* \
             --repo "${{ github.repository }}" \
             --target "$GITHUB_SHA" \
-            --title "ZWRT ${DEVICE} ${REV}" \
-            --notes "Source ${GITHUB_SHA}; ref ${GITHUB_REF_NAME}; device ${DEVICE}; revision ${REV}. See build-info.txt, build.config and feeds.conf.default for the build inputs."
+            --title "星云 MAX 单槽固件 ${REV}" \
+            --notes-file - <<EOF
+          这是星云 MAX（SR1010 Max）的单槽固件，只适用于这个型号。
+
+          ### 已经刷了单槽版，怎么升级？
+
+          1. 在下方附件里下载 **${DEVICE}-${REV}.bin**。
+          2. 用 **SHA256SUMS.txt** 核对下载的文件是否完整。
+          3. 在路由器管理页面打开 **系统 → 备份与升级**，上传下载的 .bin 文件。升级时会覆盖当前槽位里的固件，并自动重启。请等路由器重新上线，期间不要断电。
+
+          ### 还在用原厂固件或双槽版？
+
+          不要直接上传这个 .bin 文件。请先看[免拆刷机说明](https://github.com/${{ github.repository }}/blob/${GITHUB_SHA}/docs/web-flash-sr1010-max.md)。附件里的 **initramfs.itb** 用于从内存启动测试，不是日常升级包。
+          EOF
 
       - name: Dump failure context
         if: failure()
