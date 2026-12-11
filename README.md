@@ -21,7 +21,7 @@
 | `zte_zxslc-sr1010-max-initramfs.itb` | 用于内存启动与调试的 FIT 镜像。 |
 | `zte_zxslc-sr1010-max.manifest` | 核对镜像内的软件包与版本。 |
 
-刷机前请核对 SHA-256，并参阅 [SR1010 Max 升级与 TTL 说明](docs/ttl-flash-sr1010.md)。Max 使用 **16 MiB `kernel` + 106 MiB `ubi`** 的单槽布局。原厂系统或仍使用双槽布局的设备不能直接刷入这里的 Sysupgrade 镜像；本分支不提供首次转换包。
+刷机前请核对 SHA-256，并参阅 [SR1010 Max 升级与 TTL 说明](docs/ttl-flash-sr1010.md)。Max 使用 **16 MiB `kernel` + 106 MiB `ubi`** 的单槽布局。原厂系统或仍使用双槽布局的设备不能直接刷入这里的 Sysupgrade 镜像；首次转换请参阅 [双槽网页转单槽流程](docs/web-flash-sr1010-max.md)，本分支不提供首次转换包。
 
 保留配置升级时，已有 Honk 设置继续沿用。首次启动脚本会清理 Prism / Prism-SB 遗留的 fw4 和 LuCI 服务跟踪注册，保留原有用户配置文件以便手工导出。
 
@@ -38,6 +38,7 @@
 ## 构建
 
 使用 Debian / Ubuntu Linux，先安装 [OpenWrt 构建依赖](https://openwrt.org/docs/guide-developer/toolchain/install-buildsystem)。
+Honk 从固定版本的源码构建，额外需要 [rustup](https://rustup.rs/)、`cmake`、`libclang-dev` 和 `zstd`；构建脚本会安装 Honk 指定的 Rust 工具链。
 
 ```sh
 git clone --branch sr1010-zwrt-cnjn https://github.com/AndroidDeals/ZWRT.git
