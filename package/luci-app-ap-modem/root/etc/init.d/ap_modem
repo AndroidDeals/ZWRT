@@ -31,13 +31,18 @@
 #
 # 故意不设 STOP：不建 K 链接，关机时不执行 stop。关机时把 veth 和
 # network/firewall 里的条目删掉既没必要（下次开机还会重建），又会多写
-# 一次 NAND。真正需要清理的是卸载，由 Makefile 的 prerm 负责调 stop。
+# 一次 NAND。真正需要清理的是卸载，由标准包卸载流程调 stop。
 START=21
 USE_PROCD=1
 
 . /lib/functions.sh
 
 IPCALC=/bin/ipcalc.sh
+FAILURE=/tmp/ap-modem-failed
+
+uci() {
+	/sbin/uci -c "$work" -C "$work" -t "$work/delta" "$@"
+}
 
 # 打印 @type 段里第一个 $key == $value 的段名
 find_uci_section_i() {
@@ -56,6 +61,7 @@ find_uci_section() {
 	local value="$4"
 
 	(
+		UCI_CONFIG_DIR="$work"
 		config_load "$config"
 		config_foreach find_uci_section_i "$type" "$key" "$value"
 	) | head -n 1
@@ -133,18 +139,14 @@ subnets_overlap() {
 	[ "${x%/*}" = "${y%/*}" ]
 }
 
-# 有未提交改动才 commit。这个脚本每次开机都会跑，无条件 commit 等于
-# 每次开机重写一遍 /etc/config/network，对 NAND 不友好。
-#
-# 记下每份配置各自有没有真的写进去过：network 变了要 net reload，
-# firewall 变了要 fw reload，两边不能互相顶替。
+# 只提交暂存目录里的变更，记录稍后需要替换和重载的配置。
 commit_if_changed() {
 	local cfg="$1" changes
 
-	changes="$(uci -q changes "$cfg" 2>/dev/null)" || changes=__unknown__
+	changes="$(uci -q changes "$cfg")" || return 1
 
-	if [ "$changes" = "__unknown__" ] || [ -n "$changes" ]; then
-		uci -q commit "$cfg" || return 0
+	if [ -n "$changes" ]; then
+		uci -q commit "$cfg" || return 1
 		case "$cfg" in
 		network) CHANGED_NET=1 ;;
 		firewall) CHANGED_FW=1 ;;
@@ -186,53 +188,6 @@ generate_config() {
 	# 会直接返回，不记 delta，所以这样写既能补全被人改坏的段，又不会让
 	# 重复执行变成一次无谓的 commit。
 
-	uci -q batch <<-EOF >/dev/null
-		set network.veth_lan=device
-		set network.veth_lan.type=veth
-		set network.veth_lan.name=vap-lan
-		set network.veth_lan.sendredirects=0
-		set network.veth_lan.ipv6=0
-		set network.veth_lan.multicast=0
-		set network.veth_lan.peer_name=vap-lan-peer
-
-		set network.veth_lan_peer=device
-		set network.veth_lan_peer.name=vap-lan-peer
-		set network.veth_lan_peer.sendredirects=0
-		set network.veth_lan_peer.ipv6=0
-		set network.veth_lan_peer.multicast=0
-	EOF
-
-	uci -q get "network.$lan_dev.ports" | grep -Eq '(^|[[:space:]])vap-lan($|[[:space:]])' ||
-		uci add_list "network.$lan_dev.ports=vap-lan"
-
-	# --- 两个接口 ------------------------------------------------------
-	# auto 不在这里动：等下面算出有没有地址，再由 set_auto 统一处理。
-	# 先 delete 再 set 回去即使值一样，也会在 uci 的 delta 里留下两条记
-	# 录，等于每次开机都 commit 一次 /etc/config/network。
-
-	uci -q batch <<-EOF >/dev/null
-		set network.vap_lan=interface
-		set network.vap_lan.proto=static
-		set network.vap_lan.device=vap-lan-peer
-		set network.vap_lan.defaultroute=0
-		set network.vap_lan.delegate=0
-
-		set network.vap_wan=interface
-		set network.vap_wan.proto=static
-		set network.vap_wan.device='$wan_dev'
-		set network.vap_wan.defaultroute=0
-		set network.vap_wan.delegate=0
-	EOF
-
-	# --- 防火墙：两个虚拟接口都挂进 wan 区域 ---------------------------
-
-	fw_wan_net="$(uci -q get "firewall.$wan_zone.network")"
-	echo "$fw_wan_net" | grep -Eq '(^|[[:space:]])vap_lan($|[[:space:]])' ||
-		uci -q add_list "firewall.$wan_zone.network=vap_lan"
-	echo "$fw_wan_net" | grep -Eq '(^|[[:space:]])vap_wan($|[[:space:]])' ||
-		uci -q add_list "firewall.$wan_zone.network=vap_wan"
-	commit_if_changed firewall
-
 	# --- 虚拟地址 ------------------------------------------------------
 
 	# 目标地址先全部算到 want_* 里，再和现有值比较，只有真的变了才写。
@@ -249,8 +204,8 @@ generate_config() {
 
 		for vip in $list; do
 			entry="$(ipcalc_net_prefix "$vip")" || {
-				logger -t ap_modem -p daemon.warn "skip malformed '$vip'"
-				continue
+				logger -t ap_modem -p daemon.err "invalid address '$vip'"
+				return 1
 			}
 			vnet="${entry%/*}"
 			vp="${entry#*/}"
@@ -260,14 +215,14 @@ generate_config() {
 			if [ "$vp" = "32" ]; then
 				logger -t ap_modem -p daemon.info "treat $vip as /24"
 				vp=24
-				vnet="$(ipcalc_net_prefix "${vip%/*}/24")" || continue
+				vnet="$(ipcalc_net_prefix "${vip%/*}/24")" || return 1
 				vnet="${vnet%/*}"
 			fi
 
 			# /0 在这里没意义
 			if [ "$vp" = "0" ]; then
-				logger -t ap_modem -p daemon.debug "skip $vip (/$vp)"
-				continue
+				logger -t ap_modem -p daemon.err "invalid management prefix in '$vip'"
+				return 1
 			fi
 
 			# 不允许盖住路由器自己的 LAN、回环，或前面已经用掉的子网
@@ -280,8 +235,8 @@ generate_config() {
 			done
 
 			if [ "$clash" = "1" ]; then
-				logger -t ap_modem -p daemon.debug "skip $vip (overlaps $entry)"
-				continue
+				logger -t ap_modem -p daemon.err "$vip overlaps $entry"
+				return 1
 			fi
 
 			case "$vif" in
@@ -292,23 +247,58 @@ generate_config() {
 		done
 	done
 
+	# Check each write: the UCI CLI batch command can exit zero after a failed line.
+	while IFS= read -r entry; do
+		uci set "$entry" || return 1
+	done <<-EOF
+		network.veth_lan=device
+		network.veth_lan.type=veth
+		network.veth_lan.name=vap-lan
+		network.veth_lan.sendredirects=0
+		network.veth_lan.ipv6=0
+		network.veth_lan.multicast=0
+		network.veth_lan.peer_name=vap-lan-peer
+		network.veth_lan_peer=device
+		network.veth_lan_peer.name=vap-lan-peer
+		network.veth_lan_peer.sendredirects=0
+		network.veth_lan_peer.ipv6=0
+		network.veth_lan_peer.multicast=0
+		network.vap_lan=interface
+		network.vap_lan.proto=static
+		network.vap_lan.device=vap-lan-peer
+		network.vap_lan.defaultroute=0
+		network.vap_lan.delegate=0
+		network.vap_wan=interface
+		network.vap_wan.proto=static
+		network.vap_wan.device=$wan_dev
+		network.vap_wan.defaultroute=0
+		network.vap_wan.delegate=0
+	EOF
+	uci -q get "network.$lan_dev.ports" | grep -Eq '(^|[[:space:]])vap-lan($|[[:space:]])' ||
+		uci add_list "network.$lan_dev.ports=vap-lan" || return 1
+	fw_wan_net="$(uci -q get "firewall.$wan_zone.network")"
+	for vif in vap_lan vap_wan; do
+		printf '%s\n' "$fw_wan_net" | grep -Eq "(^|[[:space:]])$vif($|[[:space:]])" ||
+			uci add_list "firewall.$wan_zone.network=$vif" || return 1
+	done
+
 	# 只有值不同才写，保证重复执行不产生变更
-	apply_addr_list "vap_lan" "$lan_want"
-	apply_addr_list "vap_wan" "$wan_want"
+	apply_addr_list "vap_lan" "$lan_want" || return 1
+	apply_addr_list "vap_wan" "$wan_want" || return 1
 
 	# 有地址才拉起接口，没地址就关掉，免得页面上显示「已启用」却留下
 	# 两个空的静态接口。set_auto 自己会比对现值，值没变就不写。
 	if [ -n "$lan_want" ]; then
-		set_auto vap_lan 1
+		set_auto vap_lan 1 || return 1
 	else
-		set_auto vap_lan 0
+		set_auto vap_lan 0 || return 1
 	fi
 	if [ -n "$wan_want" ]; then
-		set_auto vap_wan 1
+		set_auto vap_wan 1 || return 1
 	else
-		set_auto vap_wan 0
+		set_auto vap_wan 0 || return 1
 	fi
-	commit_if_changed network
+	return 0
 }
 
 # $1 = 段名，$2 = 期望的 auto 值（1/0）。只在现值不同时写，避免无谓的
@@ -337,9 +327,9 @@ apply_addr_list() {
 
 	# 只删真正存在的 option：uci delete 对不存在的 option 会报错。
 	# 空列表时本来也没什么可删的。
-	[ -n "$cur" ] && uci -q delete "network.$sec.ipaddr"
+	[ -z "$cur" ] || uci -q delete "network.$sec.ipaddr" || return 1
 	for one in $want; do
-		uci add_list "network.$sec.ipaddr=$one"
+		uci add_list "network.$sec.ipaddr=$one" || return 1
 	done
 }
 
@@ -354,8 +344,9 @@ del_list_value() {
 	for v in $cur; do
 		[ "$v" = "$value" ] || continue
 		uci -q del_list "$key=$value"
-		return 0
+		return $?
 	done
+	return 0
 }
 
 clean_config() {
@@ -363,65 +354,113 @@ clean_config() {
 
 	wan_zone="$(find_uci_section firewall zone name 'wan')"
 	if [ -n "$wan_zone" ]; then
-		del_list_value "firewall.$wan_zone.network" vap_lan
-		del_list_value "firewall.$wan_zone.network" vap_wan
-		commit_if_changed firewall
+		del_list_value "firewall.$wan_zone.network" vap_lan || return 1
+		del_list_value "firewall.$wan_zone.network" vap_wan || return 1
 	fi
 
 	lan_dev="$(find_uci_section network device name 'br-lan')"
-	[ -n "$lan_dev" ] && del_list_value "network.$lan_dev.ports" vap-lan
+	[ -z "$lan_dev" ] || del_list_value "network.$lan_dev.ports" vap-lan || return 1
 
 	# delete 对不存在的段会报错，逐个判断存在再删。
 	if uci -q get network.vap_lan >/dev/null; then
-		uci -q delete network.vap_lan
+		uci -q delete network.vap_lan || return 1
 	fi
 	if uci -q get network.vap_wan >/dev/null; then
-		uci -q delete network.vap_wan
+		uci -q delete network.vap_wan || return 1
 	fi
 	if uci -q get network.veth_lan_peer >/dev/null; then
-		uci -q delete network.veth_lan_peer
+		uci -q delete network.veth_lan_peer || return 1
 	fi
 	if uci -q get network.veth_lan >/dev/null; then
-		uci -q delete network.veth_lan
+		uci -q delete network.veth_lan || return 1
 	fi
-	commit_if_changed network
+	return 0
+}
+
+apply_config() (
+	local enabled cfg installed="" work
+	CHANGED_NET=0
+	CHANGED_FW=0
+	work=$(mktemp -d /tmp/ap-modem.XXXXXX) || exit 1
+	trap 'rm -rf "$work"' EXIT
+	mkdir "$work/delta" "$work/original" || exit 1
+	cp -p /etc/config/ap_modem "$work/ap_modem" || exit 1
+	for cfg in network firewall; do
+		cp -p "/etc/config/$cfg" "$work/original/$cfg" || exit 1
+		cp -p "$work/original/$cfg" "$work/$cfg" || exit 1
+	done
+
+	UCI_CONFIG_DIR="$work" config_load ap_modem || exit 1
+	config_get_bool enabled config enabled 0
+	if [ "$1" != stop ] && [ "$enabled" = 1 ]; then
+		generate_config || exit 1
+	else
+		clean_config || exit 1
+	fi
+	commit_if_changed network && commit_if_changed firewall || exit 1
+
+	# Check originals before installing the generated pair. Keep backups until
+	# both services have accepted the new configuration.
+	for cfg in network firewall; do
+		if ! cmp -s "$work/original/$cfg" "/etc/config/$cfg"; then
+			logger -t ap_modem -p daemon.err "$cfg changed while staging; retry apply"
+			exit 1
+		fi
+	done
+	if { [ "$CHANGED_NET" != 1 ] || install_config network; } &&
+	   { [ "$CHANGED_FW" != 1 ] || install_config firewall; } && reload_config; then
+		exit 0
+	fi
+
+	for cfg in $installed; do
+		if cmp -s "$work/$cfg" "/etc/config/$cfg"; then
+			replace_config "$work/original/$cfg" "$cfg" ||
+				logger -t ap_modem -p daemon.err "failed to restore $cfg"
+		fi
+	done
+	reload_config || logger -t ap_modem -p daemon.err "failed to reload after rollback"
+	exit 1
+)
+
+replace_config() {
+	local temp
+	temp=$(mktemp /etc/config/.ap-modem.XXXXXX) || return 1
+	if cp -p "$1" "$temp" && mv -f "$temp" "/etc/config/$2"; then
+		return 0
+	fi
+	rm -f "$temp"
+	return 1
+}
+
+install_config() {
+	cmp -s "$work/original/$1" "/etc/config/$1" || return 1
+	replace_config "$work/$1" "$1" || return 1
+	installed="$installed $1"
+}
+
+reload_config() {
+	local rc=0
+	[ "$CHANGED_NET" != 1 ] || /etc/init.d/network reload || rc=1
+	[ "$CHANGED_FW" != 1 ] || /etc/init.d/firewall reload || rc=1
+	return "$rc"
+}
+
+run_config() {
+	if apply_config "$1"; then
+		rm -f "$FAILURE"
+		return 0
+	fi
+	touch "$FAILURE"
+	logger -t ap_modem -p daemon.err "failed to apply AP / modem configuration ($1)"
+	return 1
 }
 
 start_service() {
-	local enabled
-
-	CHANGED_NET=0
-	CHANGED_FW=0
-
-	config_load ap_modem
-	config_get_bool enabled "config" enabled 0
-
-	if [ "$enabled" = "1" ]; then
-		generate_config || return 1
-	else
-		clean_config
-	fi
-
-	# 配置没变就别动 netifd/fw4：开机时它们本来就在这个脚本之前跑完。
-	#
-	# firewall 必须单独 reload：START=19 时 fw4 已经用旧的 zone 表建好
-	# 规则了，新加进 wan 区域的 vap_lan / vap_wan 不会自动生效。
-	[ "$CHANGED_NET" = "1" ] && /etc/init.d/network reload
-	[ "$CHANGED_FW" = "1" ] && /etc/init.d/firewall reload
-
-	return 0
+	run_config start
 }
 
 stop_service() {
-	CHANGED_NET=0
-	CHANGED_FW=0
-
-	clean_config
-
-	[ "$CHANGED_NET" = "1" ] && /etc/init.d/network reload
-	[ "$CHANGED_FW" = "1" ] && /etc/init.d/firewall reload
-
-	return 0
+	run_config stop
 }
 
 reload_service() {

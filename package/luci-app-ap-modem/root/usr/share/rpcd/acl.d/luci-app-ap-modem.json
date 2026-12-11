@@ -2,9 +2,11 @@
 	"luci-app-ap-modem": {
 		"description": "Grant access to 'Access AP / Modem'",
 		"read": {
+			"ubus": { "luci.ap_modem": [ "status" ] },
 			"uci": [ "ap_modem" ]
 		},
 		"write": {
+			"ubus": { "luci.ap_modem": [ "apply" ] },
 			"uci": [ "ap_modem" ]
 		}
 	}

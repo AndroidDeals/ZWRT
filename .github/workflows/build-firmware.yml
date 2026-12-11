@@ -1,44 +1,12 @@
 # SPDX-License-Identifier: MIT
 #
-# SR1010 (星云MAX) 定制打包：
-#   ZWRT 最新源码 + cnjn 的独家定制（configs/sr1010-zwrt-cnjn.config + zte_mesh feed）
-#   + MaoFan 默认主题与 fork 固件更新源
-#
-# 触发：
-#   1. upstream-sync.yml 在上游有新提交时 workflow_dispatch；
-#   2. 手动 Run workflow（可选机型、可选配置文件）。
-#
-# 注意：
-#   * GitHub runner 只有 ~14 GB 空闲磁盘，OpenWrt 要 ~25 GB，必须先清理预装 SDK。
-#   * dae 依赖 host Go 引导包，只能在 x86_64 主机构建（arm64 会报
-#     "go-bootstrap cannot be installed on linux/arm64"），脚本里已提前拦截。
-#   * dae/mcfast 依赖 bpf-headers，会额外构建 llvm-bpf（很慢）。当前片段已不含两者。
-#   * 只要配置文件里有 dae/mcfast，就自动打开 KERNEL_XDP_SOCKETS + BTF，
-#     并关掉 DEBUG_INFO_REDUCED（否则 BTF 开不起来，dae 的 eBPF 程序降级）。
-#   * 板级网络驱动（rtl8372n / direct-ge / npu-pon）若被 defconfig 静默丢弃，
-#     产物里只会剩下空壳 .ko，装进设备后对应网口全部失效。Configure 步骤
-#     按机型硬校验包名与内核符号，Verify kernel modules 再校验 .ko 实际大小。
+# 手动构建星云 MAX，发布前检查板级网口驱动与 Honk 所需的 BTF。
 
 name: Build firmware
 
 on:
   workflow_dispatch:
     inputs:
-      device:
-        description: 'Target profile'
-        type: choice
-        default: zte_zxslc-sr1010
-        options:
-          - zte_zxslc-sr1010
-          - zte_zxslc-sr1010-max
-          - star_sg350h
-          - zte_f7005mv3
-          - zte_g7615
-          - zte_g7615av5
-      config_fragment:
-        description: '要并入 .config 的定制片段（相对仓库路径，留空表示不追加）'
-        type: string
-        default: 'configs/sr1010-zwrt-cnjn.config'
       jobs:
         description: '并行度（-j）'
         type: string
@@ -46,25 +14,26 @@ on:
       publish_release:
         description: '把固件发布成 GitHub Release'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-firmware-${{ github.ref }}-${{ inputs.device || 'auto' }}
+  group: build-firmware-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  DEVICE: ${{ inputs.device || 'zte_zxslc-sr1010' }}
-  CONFIG_FRAGMENT: ${{ inputs.config_fragment || 'configs/sr1010-zwrt-cnjn.config' }}
+  DEVICE: zte_zxslc-sr1010-max
+  CONFIG_FRAGMENT: configs/sr1010-zwrt-cnjn.config
   JOBS: ${{ inputs.jobs || '4' }}
   GIT_TERMINAL_PROMPT: '0'
   CCACHE_MAXSIZE: '3G'
 
 jobs:
   build:
-    name: ${{ inputs.device || 'zte_zxslc-sr1010' }}
+    name: SR1010 Max
+    if: github.ref == 'refs/heads/sr1010-zwrt-cnjn'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
 
@@ -74,34 +43,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      # cron 定时同步在 fork 上并不可靠（本仓库的 schedule 记录曾被清空，见
-      # upstream-sync.yml 的注释），所以构建自身也尝试把上游并入工作树，
-      # 保证产物基于最新主线。只改工作树、不推送。
-      #
-      # 冲突时必须硬失败：静默跳过会让产物基于一个没人 review 过的混合树，
-      # 排查网口不亮之类的问题时无从下手。上游 SHA 会写进 Release notes。
-      - name: Merge upstream (strict)
-        run: |
-          set -euo pipefail
-          git remote add upstream https://github.com/fxfall/ZWRT.git 2>/dev/null || true
-          if ! git fetch --no-tags upstream master; then
-            echo "::error::拉取上游失败，无法确定构建基线"
-            exit 1
-          fi
-          UP=$(git rev-parse --short upstream/master)
-          echo "UPSTREAM=${UP}" >> "$GITHUB_ENV"
-          if git merge-base --is-ancestor upstream/master HEAD; then
-            echo "::notice::分支已包含上游 ${UP}"
-          else
-            echo "::notice::并入上游 ${UP}"
-            if ! git -c user.name=zwrt-ci -c user.email=zwrt-ci@users.noreply.github.com \
-                   merge --no-ff --no-edit upstream/master; then
-              git merge --abort || true
-              echo "::error::上游 ${UP} 与本分支冲突，请先手动解决再构建"
-              exit 1
-            fi
-          fi
-          echo "building from $(git rev-parse --short HEAD) (upstream ${UP})"
+      - name: Verify source revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Free disk space
         run: |
@@ -156,47 +99,14 @@ jobs:
         run: |
           set -euo pipefail
 
-          # dae 依赖 golang-bootstrap，它拒绝在 arm64 主机上构建
-          arch=$(uname -m)
-          if [ -f "$CONFIG_FRAGMENT" ] && grep -q '^CONFIG_PACKAGE_dae=y' "$CONFIG_FRAGMENT"; then
-            if [ "$arch" != "x86_64" ]; then
-              echo "::error::dae 依赖 host Go 引导包，只能在 x86_64 主机上构建（当前 $arch）"
-              exit 1
-            fi
-          fi
-
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           ./scripts/feeds uninstall luci-app-syncdial
 
-          : > .config
-          {
-            echo "CONFIG_TARGET_zte=y"
-            echo "CONFIG_TARGET_zte_zx279133=y"
-            echo "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y"
-            echo "CONFIG_CCACHE=y"
-          } >> .config
-
-          if [ -f "$CONFIG_FRAGMENT" ]; then
-            echo "::notice::追加定制片段 $CONFIG_FRAGMENT"
-            cat "$CONFIG_FRAGMENT" >> .config
-          else
-            echo "::warning::未找到 $CONFIG_FRAGMENT，只构建机型默认包"
-          fi
-
-          # 片段里若含 dae/mcfast，补内核侧开关（BTF 必须，dae eBPF 依赖 CO-RE）
-          if grep -qE '^CONFIG_PACKAGE_(dae|mcfast)=y' .config; then
-            {
-              echo "CONFIG_KERNEL_XDP_SOCKETS=y"
-              echo "CONFIG_KERNEL_BPF_EVENTS=y"
-              echo "CONFIG_KERNEL_DEBUG_INFO=y"
-              echo "# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set"
-              echo "CONFIG_KERNEL_DEBUG_INFO_BTF=y"
-              echo "CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y"
-            } >> .config
-          fi
-
+          cp "$CONFIG_FRAGMENT" .config
+          echo "CONFIG_CCACHE=y" >> .config
           make defconfig
+          grep -qx "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" .config
 
           # ------------------------------------------------------------------
           # 板级网络驱动校验
@@ -208,34 +118,13 @@ jobs:
           # 3.4KB 的空壳 .ko —— 装进固件后对应网口全部失效，而普通包校验
           # 完全看不出来。所以这里必须按机型硬校验。
           # ------------------------------------------------------------------
-          case "$DEVICE" in
-            zte_zxslc-sr1010|zte_zxslc-sr1010-max)
-              DRIVERS="kmod-zte-npu kmod-zte-rtl8372n kmod-dsa kmod-mdio-devres"
-              KSYMS="ZTE_ZX279133_ETH ZTE_ZX279133_RTL8372N ZTE_ZX279133_LAN_CONDUIT"
-              KOS="zx279133-rtl8372n.ko zx279133-lan-conduit.ko"
-              ;;
-            star_sg350h|zte_f7005mv3|zte_g7615|zte_g7615av5|zte-xgpon-onu*)
-              DRIVERS="kmod-zte-npu kmod-zte-direct-ge kmod-zte-npu-pon kmod-dsa kmod-mdio-devres"
-              KSYMS="ZTE_ZX279133_ETH ZTE_ZX279133_DIRECT_GE ZTE_ZX279133_PON"
-              KOS="zx279133-ge.ko npu-pon.ko"
-              ;;
-            *)
-              DRIVERS="kmod-zte-npu"
-              KSYMS="ZTE_ZX279133_ETH"
-              KOS=""
-              ;;
-          esac
+          DRIVERS="kmod-zte-npu kmod-zte-rtl8372n kmod-dsa kmod-mdio-devres"
+          KSYMS="ZTE_ZX279133_ETH ZTE_ZX279133_RTL8372N ZTE_ZX279133_LAN_CONDUIT"
 
           # 必选包：被 defconfig 丢弃就说明依赖不满足，直接失败
-          REQUIRED="luci-theme-vantage luci-app-vantage luci-i18n-vantage-zh-cn luci-i18n-vantage-theme-zh-cn fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-ksmbd luci-app-ap-modem luci-i18n-ap-modem-zh-cn kmod-veth $DRIVERS"
-          if grep -qx 'CONFIG_PACKAGE_luci-app-daeuniverse=y' "$CONFIG_FRAGMENT"; then
-            REQUIRED="$REQUIRED luci-app-daeuniverse honk kmod-sched-bpf kmod-nft-queue"
-            grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
-          fi
+          REQUIRED="$DRIVERS luci-theme-vantage luci-app-vantage luci-i18n-vantage-zh-cn luci-i18n-vantage-theme-zh-cn fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-ksmbd luci-app-ap-modem luci-i18n-ap-modem-zh-cn kmod-veth luci-app-daeuniverse honk kmod-sched-bpf kmod-nft-queue luci-theme-maofan luci-app-maofan maofan-data"
+          grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
           fail=0
-          if grep -qx 'CONFIG_PACKAGE_luci-theme-maofan=y' "$CONFIG_FRAGMENT"; then
-            REQUIRED="$REQUIRED luci-theme-maofan luci-app-maofan maofan-data"
-          fi
           if grep -E '^CONFIG_PACKAGE_([^=]*(mwan3|syncdial)|shellsync|luci-theme-design|luci-app-prism[^=]*|dae|luci-app-dae)=[ym]$' .config; then
             echo '::error::Excluded packages were selected'
             fail=1
@@ -259,7 +148,7 @@ jobs:
             exit 1
           }
           echo "--- 内核驱动覆盖项 ---"
-          grep -E "ZTE_ZX279133_(ETH|LAN_CONDUIT|RTL8372N|DIRECT_GE|PON)" "$OVR" || true
+          grep -E "ZTE_ZX279133_(ETH|LAN_CONDUIT|RTL8372N)" "$OVR" || true
           for k in $KSYMS; do
             if ! grep -qE "^CONFIG_${k}=(y|m)$" "$OVR"; then
               echo "::error::内核符号 ${k} 未被启用（覆盖层: $(grep -E "CONFIG_${k}(=| is not set)" "$OVR" | head -1)）"
@@ -275,7 +164,6 @@ jobs:
           [ "$fail" = 0 ] || exit 1
 
           echo "::notice::网络驱动校验通过: $DRIVERS"
-          { echo "DRIVERS=${DRIVERS}"; echo "KSYMS=${KSYMS}"; echo "KOS=${KOS}"; } >> "$GITHUB_ENV"
 
           # 其余包为 best-effort：列出来便于排查，但不阻断构建
           dropped=""
@@ -292,7 +180,7 @@ jobs:
             echo '```'
             grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(luci-theme-vantage|luci-app-vantage|luci-i18n-vantage|luci-i18n-ap-modem|luci-app-ap-modem|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
             echo '```'
-            [ -n "$dropped" ] && echo "> 可选包丢弃:$dropped"
+            if [ -n "$dropped" ]; then echo "> 可选包丢弃:$dropped"; fi
           } >> $GITHUB_STEP_SUMMARY
 
       - name: Download sources
@@ -311,8 +199,8 @@ jobs:
           # LINUX_DIR 还要再套一层 linux-$(LINUX_VERSION)，写死必然踩空。
           # 直接按文件名找，改版本号也不会失效。
           fail=0
-          for ko in $KOS; do
-            f=$(find build_dir -type f -name "$ko" -path '*drivers/net/ethernet/zte/*' | head -1)
+          for ko in zx279133-rtl8372n.ko zx279133-lan-conduit.ko; do
+            f=$(find build_dir -type f -name "$ko" -path '*drivers/net/ethernet/zte/*' -print -quit)
             if [ -z "$f" ]; then
               echo "::error::$ko 未生成（build_dir 下找不到）"
               find build_dir -type d -name zte -path '*ethernet*' 2>/dev/null | head -5 || true
@@ -333,35 +221,43 @@ jobs:
           done
           [ "$fail" = 0 ] || exit 1
 
+          VMLINUX=$(find build_dir -type f -name vmlinux -path '*/linux-zte_zx279133/linux-*/*' -print -quit)
+          test -n "$VMLINUX"
+          readelf -SW "$VMLINUX" | grep -E ' \.BTF[[:space:]]'
+
       # 校验失败时固件其实已经编好了，产物照样要拿到：这里只取决于 Build
       # 是否成功，不 depends 校验步骤的结论。
       - name: Collect artifacts
-        if: steps.build.outcome == 'success'
+        id: artifacts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
+          set -euo pipefail
           OUT=bin/targets/zte/zx279133
           [ -d "$OUT" ] || { echo "::error::$OUT 不存在，编译没有产出镜像"; exit 1; }
           REV="$(tr -d '\n' < "$OUT/version.buildinfo")"
           echo "REV=${REV}" >> "$GITHUB_ENV"
-          # fwupdate 只认以 -r<count>-<sha>.bin 结尾的资产名，见
-          # package/utils/fwupdate/files/fwupdate.uc 的 release_image()
-          SRC="$OUT/immortalwrt-zte-zx279133-${DEVICE}-squashfs-sysupgrade.bin"
-          cp "$SRC" "$OUT/${DEVICE}-${REV}.bin"
-          ls -la "$OUT"
-          ( cd "$OUT" && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
-              | sort -z | xargs -0 sha256sum > SHA256SUMS.txt )
+          mkdir firmware-release
+          BASE="$OUT/immortalwrt-zte-zx279133-${DEVICE}"
+          cp "$BASE-squashfs-sysupgrade.bin" "firmware-release/${DEVICE}-${REV}.bin"
+          cp "$BASE-initramfs.itb" "$BASE.manifest" firmware-release/
+          cp .config firmware-release/build.config
+          cp feeds.conf.default firmware-release/feeds.conf.default
+          printf 'source=%s\ndevice=%s\nrevision=%s\nconfig_fragment=%s\n' \
+            "$GITHUB_SHA" "$DEVICE" "$REV" "$CONFIG_FRAGMENT" > firmware-release/build-info.txt
+          ( cd firmware-release && sha256sum * > SHA256SUMS.txt )
           {
-            echo "### 固件产物（$DEVICE @ $REV）"
+            echo "### 固件产物（$DEVICE @ ${REV}）"
             echo '```'
-            cat "$OUT/SHA256SUMS.txt"
+            cat firmware-release/SHA256SUMS.txt
             echo '```'
           } >> $GITHUB_STEP_SUMMARY
 
       - name: Upload firmware
-        if: steps.build.outcome == 'success'
+        if: ${{ !cancelled() && steps.artifacts.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: zwrt-${{ env.DEVICE }}-${{ github.sha }}
-          path: bin/targets/zte/zx279133/*
+          path: firmware-release/*
           if-no-files-found: error
           retention-days: 14
 
@@ -370,22 +266,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          OUT=bin/targets/zte/zx279133
+          set -euo pipefail
           TAG="zwrt-${DEVICE}-${REV}"
-          # initramfs 是否生成取决于 CONFIG_TARGET_ROOTFS_INITRAMFS；
-          # 缺失时不要把它塞进 gh release create，否则整条命令会因找不到文件而失败。
-          FILES=("$OUT/${DEVICE}-${REV}.bin" "$OUT/SHA256SUMS.txt")
-          ITB="$OUT/immortalwrt-zte-zx279133-${DEVICE}-initramfs.itb"
-          if [ -f "$ITB" ]; then
-            FILES+=("$ITB")
-          else
-            echo "::warning::未生成 initramfs（CONFIG_TARGET_ROOTFS_INITRAMFS 未开启），仅发布 sysupgrade"
+          if git show-ref --verify --quiet "refs/tags/${TAG}"; then
+            test "$(git rev-parse "${TAG}^{commit}")" = "$GITHUB_SHA"
           fi
-          gh release create "$TAG" "${FILES[@]}" \
+          gh release create "$TAG" firmware-release/* \
             --repo "${{ github.repository }}" \
-            --target "${GITHUB_REF_NAME}" \
+            --target "$GITHUB_SHA" \
             --title "ZWRT ${DEVICE} ${REV}" \
-            --notes "Automated build: commit ${GITHUB_SHA}, branch ${GITHUB_REF_NAME}, device ${DEVICE}, revision ${REV}, upstream ${UPSTREAM}. Includes ZWRT kernel plus the cnjn package set, ZTE mesh (zte-mesh) and the Vantage theme. fwupdate inside the image points at this repository, and the asset name ${DEVICE}-${REV}.bin matches its revision rule."
+            --notes "Source ${GITHUB_SHA}; ref ${GITHUB_REF_NAME}; device ${DEVICE}; revision ${REV}. See build-info.txt, build.config and feeds.conf.default for the build inputs."
 
       - name: Dump failure context
         if: failure()

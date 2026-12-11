@@ -1,2 +1,2 @@
 # SPDX-License-Identifier: GPL-2.0-only
-dtb-y += $(patsubst $(src)/%.dts,%.dtb,$(wildcard $(src)/*.dts))
+dtb-y += zx279133-sr1010-max.dtb

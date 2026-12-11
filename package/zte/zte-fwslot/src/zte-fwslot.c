@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * zte-fwslot - flash and select the SR1010 firmware slots from OpenWrt.
+ * zte-fwslot - verify and flash the SR1010 Max kernel partition.
  *
- * Dual-slot mode (`sr1010`):
- *   The SR1010 keeps two firmware slots in flash (`0x600000` and `0x2f00000`).
- *   The vendor bootloader starts the valid slot carrying the highest serial
- *   number. `flash` writes the inactive slot; `switch` verifies the other slot
- *   against its header CRCs and rewrites its header with a higher serial.
- *
- * Single-slot kernel mode (`sr1010-max` merged UBI layout):
  *   `check-kernel` validates a kernel-only SR1010 slot package (`H_FS_SIZE=0`).
  *   `flash-single <mtd_dev> <package.bin>` erases the dedicated `kernel` MTD
  *   partition at `0x600000`, writes stage-2 U-Boot + AES-128-ECB(FIT) skipping
@@ -18,7 +11,6 @@
  * Never touches bootloader (`mtd0`), tags, usercfg, or defcfg partitions.
  */
 #include <ctype.h>
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mtd/mtd-user.h>
@@ -67,8 +59,7 @@ static const uint8_t inner_magic[16] = {
 	0x99,0x99,0x99,0x99, 0xcc,0xcc,0xcc,0xcc,
 };
 
-/* The two firmware slots, by absolute offset in the whole flash. */
-static const uint32_t slot_start[2] = { 0x600000, 0x2f00000 };
+#define KERNEL_SLOT_OFFSET 0x600000
 
 static uint32_t crc_table[256];
 
@@ -135,31 +126,6 @@ static long mtd_sysfs_u(int index, const char *attr)
 	return strtol(buf, NULL, 0);
 }
 
-/* Find the MTD partition that starts at the given absolute flash offset. */
-static int mtd_find_by_offset(uint32_t offset)
-{
-	DIR *d = opendir("/sys/class/mtd");
-	struct dirent *e;
-	int found = -1;
-
-	if (!d)
-		die("open /sys/class/mtd");
-	while ((e = readdir(d))) {
-		int idx;
-
-		if (sscanf(e->d_name, "mtd%d", &idx) != 1)
-			continue;
-		if (strchr(e->d_name, 'r'))	/* skip mtdNro aliases */
-			continue;
-		if (mtd_sysfs_u(idx, "offset") == (long)offset) {
-			found = idx;
-			break;
-		}
-	}
-	closedir(d);
-	return found;
-}
-
 /* Parse /dev/mtdN or mtdN into an MTD index, or -1 if non-standard path. */
 static int mtd_parse_index(const char *dev)
 {
@@ -192,14 +158,6 @@ static void mtd_open_path(struct mtd *m, const char *path, bool writable)
 		errno = EINVAL;
 		die("unsupported MTD erasesize");
 	}
-}
-
-static void mtd_open(struct mtd *m, int index, bool writable)
-{
-	char path[32];
-
-	snprintf(path, sizeof(path), "/dev/mtd%d", index);
-	mtd_open_path(m, path, writable);
 }
 
 static bool mtd_bad(struct mtd *m, uint64_t ofs)
@@ -259,46 +217,6 @@ static long slot_scan(struct mtd *m, uint32_t *serial)
 		return ofs;
 	}
 	return -1;
-}
-
-/* Highest serial across known slots, 0 if none has a valid header. */
-static uint32_t max_serial(void)
-{
-	uint32_t best = 0;
-
-	for (int s = 0; s < 2; s++) {
-		int idx = mtd_find_by_offset(slot_start[s]);
-		struct mtd m;
-		uint32_t serial;
-
-		if (idx < 0)
-			continue;
-		mtd_open(&m, idx, false);
-		if (slot_scan(&m, &serial) >= 0 && serial > best)
-			best = serial;
-		close(m.fd);
-	}
-	return best;
-}
-
-/* Offset of the slot the system booted from, -1 when the kernel does not say. */
-static long running_slot_offset(void)
-{
-	FILE *f = fopen("/sys/firmware/zx279133/slot_offset", "r");
-	long so = -1;
-
-	if (f) {
-		if (fscanf(f, "%li", &so) != 1)
-			so = -1;
-		fclose(f);
-	}
-	return so;
-}
-
-static int slot_index(long offset)
-{
-	return offset == (long)slot_start[0] ? 0 :
-	       offset == (long)slot_start[1] ? 1 : -1;
 }
 
 /* A part of the payload and the CRC its version header promises. */
@@ -598,21 +516,6 @@ static void write_and_verify_slot(struct mtd *m, const struct package *p,
 	}
 }
 
-static int cmd_check(const char *path)
-{
-	struct package p;
-
-	package_load(&p, path);
-	if (rd32(p.hdr, H_FS_SIZE) == 0) {
-		free(p.data);
-		errno = EINVAL;
-		die("kernel-only package cannot be flashed as a standalone dual-slot firmware");
-	}
-	free(p.data);
-	fprintf(stderr, "ok: valid SR1010 package for %s\n", PRODUCT);
-	return 0;
-}
-
 static int cmd_check_kernel(const char *path)
 {
 	struct package p;
@@ -628,47 +531,6 @@ static int cmd_check_kernel(const char *path)
 	return 0;
 }
 
-static int cmd_flash(const char *path)
-{
-	struct package p;
-	int target_slot, idx, running;
-	struct mtd m;
-	uint32_t bs, serial;
-
-	package_load(&p, path);
-	if (rd32(p.hdr, H_FS_SIZE) == 0) {
-		free(p.data);
-		errno = EINVAL;
-		die("kernel-only package requires flash-single");
-	}
-
-	/* The running slot comes from the bootinfo driver; flash the other one. */
-	running = slot_index(running_slot_offset());
-	if (running < 0)
-		errno = ENODEV, die("cannot tell which slot is running");
-	target_slot = running ^ 1;
-
-	idx = mtd_find_by_offset(slot_start[target_slot]);
-	if (idx < 0)
-		errno = ENODEV, die("target slot partition not found");
-	mtd_open(&m, idx, true);
-	bs = m.info.erasesize;
-	if (p.body_len > m.info.size - bs)
-		errno = ENOSPC, die("package larger than slot");
-
-	serial = max_serial() + 1;
-	fprintf(stderr, "flashing slot %d (mtd%d), serial %u, body %#x\n",
-		target_slot, idx, serial, p.body_len);
-
-	write_and_verify_slot(&m, &p, slot_start[target_slot], serial);
-
-	close(m.fd);
-	free(p.data);
-	fprintf(stderr, "ok: slot %d now holds serial %u; reboot to run it\n",
-		target_slot, serial);
-	return 0;
-}
-
 /*
  * Flash a kernel-only (`sr1010-max`, `H_FS_SIZE=0`) SR1010 slot package
  * directly into a named MTD device (typically `/dev/mtd4` `kernel` @ `0x600000`).
@@ -680,8 +542,8 @@ static int cmd_flash_single(const char *dev, const char *path)
 	char devpath[64];
 	int idx;
 	long sys_ofs = -1;
-	uint32_t slot_ofs = slot_start[0];
-	uint32_t cur_serial = 0, serial;
+	uint32_t slot_ofs = KERNEL_SLOT_OFFSET;
+	uint32_t serial = 0;
 
 	package_load(&p, path);
 	if (rd32(p.hdr, H_FS_SIZE) != 0) {
@@ -706,9 +568,7 @@ static int cmd_flash_single(const char *dev, const char *path)
 	if (p.body_len > m.info.size - m.info.erasesize)
 		errno = ENOSPC, die("package larger than target MTD partition");
 
-	serial = max_serial();
-	if (slot_scan(&m, &cur_serial) >= 0 && cur_serial > serial)
-		serial = cur_serial;
+	slot_scan(&m, &serial);
 	serial += 1;
 
 	fprintf(stderr, "flashing single slot %s (start %#x), serial %u, body %#x, fs %#x\n",
@@ -722,161 +582,6 @@ static int cmd_flash_single(const char *dev, const char *path)
 	return 0;
 }
 
-static int cmd_switch(void)
-{
-	int running = slot_index(running_slot_offset()), other, idx;
-	struct mtd m;
-	long hpos;
-	uint32_t serial;
-	uint8_t hdr[VER_HDR_SIZE];
-	const char *why;
-
-	if (running < 0)
-		errno = ENODEV, die("cannot tell which slot is running");
-	other = running ^ 1;
-
-	idx = mtd_find_by_offset(slot_start[other]);
-	if (idx < 0)
-		errno = ENODEV, die("other slot partition not found");
-	mtd_open(&m, idx, true);
-
-	hpos = slot_scan(&m, &serial);
-	if (hpos < 0) {
-		fprintf(stderr, "zte-fwslot: slot %d holds no firmware\n", other);
-		close(m.fd);
-		return 1;
-	}
-	mtd_read(&m, hpos, hdr, sizeof(hdr));
-
-	/* The bootloader does not fall back: never point it at a broken slot. */
-	why = slot_verify(&m, hdr);
-	if (why) {
-		fprintf(stderr, "zte-fwslot: slot %d is damaged (%s), not switching\n",
-			other, why);
-		close(m.fd);
-		return 1;
-	}
-
-	wr32(hdr, H_SERIAL, max_serial() + 1);
-	wr32(hdr, H_CRC2, crc32(hdr, H_CRC2));
-
-	/* NAND takes whole pages only: rewrite the full block, padded with 0xff. */
-	{
-		uint8_t blk[MAX_ERASE_SIZE];
-
-		memset(blk, 0xff, m.info.erasesize);
-		memcpy(blk, hdr, VER_HDR_SIZE);
-		if (mtd_erase(&m, hpos) < 0)
-			die("erase header block");
-		if (lseek(m.fd, hpos, SEEK_SET) < 0 ||
-		    write(m.fd, blk, m.info.erasesize) != (ssize_t)m.info.erasesize)
-			die("write header");
-	}
-
-	close(m.fd);
-	fprintf(stderr, "ok: next boot selects slot %d (serial %u)\n",
-		other, rd32(hdr, H_SERIAL));
-	return 0;
-}
-
-struct slot_info {
-	int mtd;		/* -1: no such partition */
-	bool valid;		/* a version header was found */
-	long hpos;
-	uint8_t hdr[VER_HDR_SIZE];
-};
-
-static void slot_info_read(int s, struct slot_info *si)
-{
-	struct mtd m;
-	uint32_t serial;
-
-	memset(si, 0, sizeof(*si));
-	si->mtd = mtd_find_by_offset(slot_start[s]);
-	if (si->mtd < 0)
-		return;
-	mtd_open(&m, si->mtd, false);
-	si->hpos = slot_scan(&m, &serial);
-	if (si->hpos >= 0) {
-		si->valid = true;
-		mtd_read(&m, si->hpos, si->hdr, sizeof(si->hdr));
-	}
-	close(m.fd);
-}
-
-/* The slot the bootloader starts next: valid, with the highest serial. */
-static int next_slot(const struct slot_info *si)
-{
-	int best = -1;
-
-	for (int s = 0; s < 2; s++)
-		if (si[s].valid && (best < 0 ||
-		    rd32(si[s].hdr, H_SERIAL) > rd32(si[best].hdr, H_SERIAL)))
-			best = s;
-	return best;
-}
-
-/* Print a header string field as a JSON string. */
-static void json_str(const uint8_t *s, size_t max)
-{
-	putchar('"');
-	for (size_t i = 0; i < max && s[i]; i++) {
-		if (s[i] == '"' || s[i] == '\\')
-			printf("\\%c", s[i]);
-		else if (s[i] < 0x20 || s[i] >= 0x7f)
-			printf("\\u%04x", s[i]);
-		else
-			putchar(s[i]);
-	}
-	putchar('"');
-}
-
-static int cmd_info(bool json)
-{
-	int running = slot_index(running_slot_offset());
-	struct slot_info si[2];
-	int next;
-
-	for (int s = 0; s < 2; s++)
-		slot_info_read(s, &si[s]);
-	next = next_slot(si);
-
-	if (json) {
-		printf("{\"running\":%d,\"next\":%d,\"slots\":[", running, next);
-		for (int s = 0; s < 2; s++) {
-			printf("%s{\"slot\":%d,\"mtd\":%d,\"valid\":%s",
-			       s ? "," : "", s, si[s].mtd, si[s].valid ? "true" : "false");
-			if (si[s].valid) {
-				printf(",\"serial\":%u,\"version\":", rd32(si[s].hdr, H_SERIAL));
-				json_str(si[s].hdr + H_VERSION, 32);
-				printf(",\"build\":");
-				json_str(si[s].hdr + H_BUILD, 16);
-				printf(",\"product\":");
-				json_str(si[s].hdr + H_PRODUCT, 52);
-			}
-			printf("}");
-		}
-		printf("]}\n");
-		return 0;
-	}
-
-	printf("running slot: %d\n", running);
-	for (int s = 0; s < 2; s++) {
-		printf("slot %d: start %#x mtd%d", s, slot_start[s], si[s].mtd);
-		if (si[s].mtd < 0)
-			printf(" (missing)\n");
-		else if (!si[s].valid)
-			printf(" (no valid firmware)\n");
-		else
-			printf(" header@%#lx serial=%u version=\"%.32s\"%s%s\n",
-			       si[s].hpos, rd32(si[s].hdr, H_SERIAL),
-			       (const char *)si[s].hdr + H_VERSION,
-			       s == running ? " [running]" : "",
-			       s == next ? " [next boot]" : "");
-	}
-	return 0;
-}
-
 #ifdef ZTE_CORE_MULTICALL
 int zte_fwslot_main(int argc, char **argv)
 #else
@@ -884,27 +589,13 @@ int main(int argc, char **argv)
 #endif
 {
 	crc_init();
-	if (argc == 3 && !strcmp(argv[1], "flash"))
-		return cmd_flash(argv[2]);
 	if (argc == 4 && !strcmp(argv[1], "flash-single"))
 		return cmd_flash_single(argv[2], argv[3]);
-	if (argc == 3 && !strcmp(argv[1], "check"))
-		return cmd_check(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "check-kernel"))
 		return cmd_check_kernel(argv[2]);
-	if (argc == 2 && !strcmp(argv[1], "switch"))
-		return cmd_switch();
-	if (argc == 2 && !strcmp(argv[1], "info"))
-		return cmd_info(false);
-	if (argc == 3 && !strcmp(argv[1], "info") && !strcmp(argv[2], "-j"))
-		return cmd_info(true);
 
 	fprintf(stderr,
-		"usage: zte-fwslot check <package.bin>               verify a dual-slot package\n"
-		"       zte-fwslot check-kernel <kernel-slot.bin>    verify a kernel-only slot package\n"
-		"       zte-fwslot flash <package.bin>               write package to the inactive slot\n"
-		"       zte-fwslot flash-single <mtd> <package.bin>  write slot package to a single MTD\n"
-		"       zte-fwslot switch                            check the other slot and select it\n"
-		"       zte-fwslot info [-j]                         show both slots, -j as JSON\n");
+		"usage: zte-fwslot check-kernel <kernel-slot.bin>    verify the kernel slot package\n"
+		"       zte-fwslot flash-single <mtd> <package.bin>  write the kernel slot package\n");
 	return 1;
 }

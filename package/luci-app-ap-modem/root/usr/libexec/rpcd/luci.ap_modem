@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+case "$1:$2" in
+list:)
+	printf '{"apply":{},"status":{}}\n'
+	;;
+call:status)
+	if [ -f /tmp/ap-modem-failed ]; then
+		printf '{"ok":false}\n'
+	else
+		printf '{"ok":true}\n'
+	fi
+	;;
+call:apply)
+	if /etc/init.d/ap_modem reload >/dev/null 2>&1; then
+		printf '{"ok":true}\n'
+	else
+		printf '{"ok":false}\n'
+	fi
+	;;
+esac

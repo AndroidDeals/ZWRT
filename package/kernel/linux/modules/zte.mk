@@ -34,24 +34,6 @@ endef
 
 $(eval $(call KernelPackage,zte-npu))
 
-define KernelPackage/zte-zx279201
-  SUBMENU:=Network Devices
-  TITLE:=ZTE ZX279201 companion switch management interface
-  DEPENDS:=@TARGET_zte
-  KCONFIG:=CONFIG_SPI_ZX279133_SSP=m CONFIG_MFD_ZX279201=m
-  FILES:= \
-	$(LINUX_DIR)/drivers/spi/spi-zx279133-ssp.ko \
-	$(LINUX_DIR)/drivers/mfd/zx279201.ko
-  AUTOLOAD:=$(call AutoLoad,29,spi-zx279133-ssp zx279201)
-endef
-
-define KernelPackage/zte-zx279201/description
- ZTE ZX279133 SSP PIO controller and SPI management driver for the
- ZX279201 2.5G Ethernet companion switch.
-endef
-
-$(eval $(call KernelPackage,zte-zx279201))
-
 define KernelPackage/leds-zx279133-sr
   SUBMENU:=$(LEDS_MENU)
   TITLE:=ZTE ZX279133 front-panel shift-register LEDs
@@ -108,40 +90,6 @@ define KernelPackage/zte-rtl8372n/description
 endef
 
 $(eval $(call KernelPackage,zte-rtl8372n))
-
-define KernelPackage/zte-direct-ge
-  SUBMENU:=Network Devices
-  TITLE:=ZTE ZX279133 direct SMAC Gigabit Ethernet port netdevs
-  DEPENDS:=@TARGET_zte +kmod-zte-npu
-  KCONFIG:=CONFIG_ZTE_ZX279133_DIRECT_GE=m
-  FILES:=$(LINUX_DIR)/drivers/net/ethernet/zte/zx279133-ge.ko
-  AUTOLOAD:=$(call AutoLoad,31,zx279133-ge,1)
-endef
-
-define KernelPackage/zte-direct-ge/description
- Physical Gigabit Ethernet RJ45 netdev driver (lan1..lan4) for ZX279133 boards
- connecting internal SMAC0..3 controllers directly through the shared NPPT
- datapath (e.g. STAR SG350H and homologous ONUs/routers).
-endef
-
-$(eval $(call KernelPackage,zte-direct-ge))
-
-define KernelPackage/zte-npu-pon
-  SUBMENU:=Network Devices
-  TITLE:=ZTE ZX279133 XG-PON/XGS-PON/GPON/EPON native optical interface
-  DEPENDS:=@TARGET_zte +kmod-zte-npu
-  KCONFIG:=CONFIG_ZTE_ZX279133_PON=m
-  FILES:=$(LINUX_DIR)/drivers/net/ethernet/zte/npu-pon.ko
-  AUTOLOAD:=$(call AutoLoad,32,npu-pon)
-endef
-
-define KernelPackage/zte-npu-pon/description
- Native ZTE ZX279133 optical PON driver providing the pon network interface,
- GIC_SPI 6 interrupt-driven PLOAM/PON_LP engine, and /dev/zte-pon character
- device UAPI for OMCI and atomic T-CONT/GEM/VLAN datapath provisioning.
-endef
-
-$(eval $(call KernelPackage,zte-npu-pon))
 
 define KernelPackage/npu-tun
   SUBMENU:=$(NETWORK_SUPPORT_MENU)

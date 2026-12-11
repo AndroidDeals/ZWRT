@@ -24,7 +24,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ap-modem
 PKG_VERSION:=1.0.4
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Turing <Turing@xusw.com>
 
@@ -39,6 +39,7 @@ LUCI_PKGARCH:=all
 # even when the source tree was exported without executable bits.
 define Build/Prepare/luci-app-ap-modem
 	$(INSTALL_BIN) ./root/etc/init.d/ap_modem $(PKG_BUILD_DIR)/root/etc/init.d/ap_modem
+	$(INSTALL_BIN) ./root/usr/libexec/rpcd/luci.ap_modem $(PKG_BUILD_DIR)/root/usr/libexec/rpcd/luci.ap_modem
 endef
 
 define Package/luci-app-ap-modem/conffiles

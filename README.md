@@ -1,6 +1,6 @@
 # ZWRT · 星云 MAX（SR1010 Max）
 
-面向中兴星云 MAX（ZTE ZXSLC SR1010 Max）的 ZWRT 定制分支。基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 ImmortalWrt 25.12.1 / Linux 7.3.7，使用 `zte/zx279133` 目标与 [`configs/sr1010-zwrt-cnjn.config`](configs/sr1010-zwrt-cnjn.config) 定制包集。
+`sr1010-zwrt-cnjn` 分支**只构建中兴星云 MAX（ZTE ZXSLC SR1010 Max）固件**。基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 ImmortalWrt 25.12.1 / Linux 7.3.7，唯一机型为 `zte_zxslc-sr1010-max`。
 
 ## 固件功能
 
@@ -12,17 +12,16 @@
 | Honk | `honk 2026.12.08~75ce112-r1` 与 `luci-app-daeuniverse 2.0.0-r6`，内核启用 BTF。定制镜像不内置 Prism 或旧 dae 核心。 |
 | AP / 光猫管理 | LuCI「网络 → 访问 AP / 光猫」可为物理接口配置管理子网地址，保留原来的 PPPoE 上网方式。 |
 
-该分支保留上游其他机型的目标定义和[刷机文档](docs/README.md)。以下构建配置与验证记录针对 **SR1010 Max**，与双槽版 SR1010 的镜像不通用。
-
 ## 镜像与升级
 
 | 文件后缀 | 用途 |
 | --- | --- |
 | `zte_zxslc-sr1010-max-squashfs-sysupgrade.bin` | 已运行 **SR1010 Max 单槽版 ZWRT** 的设备，通过 LuCI「系统 → 备份与升级」或 `sysupgrade` 升级。 |
-| `zte_zxslc-sr1010-max-initramfs.itb` | 按机型文档从引导程序进行内存启动。 |
+| `zte_zxslc-sr1010-max-r<版本号>-<提交短哈希>.bin` | Actions 和 GitHub Release 中的同一类 Sysupgrade 镜像；文件名供在线更新识别。 |
+| `zte_zxslc-sr1010-max-initramfs.itb` | 用于内存启动与调试的 FIT 镜像。 |
 | `zte_zxslc-sr1010-max.manifest` | 核对镜像内的软件包与版本。 |
 
-刷机前请核对 SHA-256，并参阅 [SR1010 / SR1010 Max 刷机与 TTL 说明](docs/ttl-flash-sr1010.md)。Max 版采用合并后的单槽布局；从原厂或双槽布局切换前，需要按文档备份分区并通过对应流程转换，不能直接上传 Max 的 sysupgrade 镜像。
+刷机前请核对 SHA-256，并参阅 [SR1010 Max 升级与 TTL 说明](docs/ttl-flash-sr1010.md)。Max 使用 **16 MiB `kernel` + 106 MiB `ubi`** 的单槽布局。原厂系统或仍使用双槽布局的设备不能直接刷入这里的 Sysupgrade 镜像；本分支不提供首次转换包。
 
 保留配置升级时，已有 Honk 设置继续沿用。首次启动脚本会清理 Prism / Prism-SB 遗留的 fw4 和 LuCI 服务跟踪注册，保留原有用户配置文件以便手工导出。
 
@@ -47,19 +46,15 @@ cd ZWRT
 ./scripts/feeds install -a
 ./scripts/feeds uninstall luci-app-syncdial
 
-cat > .config <<'EOF'
-CONFIG_TARGET_zte=y
-CONFIG_TARGET_zte_zx279133=y
-CONFIG_TARGET_zte_zx279133_DEVICE_zte_zxslc-sr1010-max=y
-CONFIG_TARGET_ROOTFS_INITRAMFS=y
-EOF
-cat configs/sr1010-zwrt-cnjn.config >> .config
+cp configs/sr1010-zwrt-cnjn.config .config
 make defconfig
 make -j"$(nproc)" download
 make -j"$(nproc)"
 ```
 
-固件输出位于 `bin/targets/zte/zx279133/`。也可以在 GitHub Actions 手动运行 [Build firmware](https://github.com/AndroidDeals/ZWRT/actions/workflows/build-firmware.yml)，选中本分支和 `zte_zxslc-sr1010-max`，使用上述配置片段。构建成功后可下载 Actions artifacts；勾选发布选项才会生成 [GitHub Release](https://github.com/AndroidDeals/ZWRT/releases)。如需通过 Actions 生成 initramfs，请在传入的配置片段中启用 `CONFIG_TARGET_ROOTFS_INITRAMFS=y`。
+固件输出位于 `bin/targets/zte/zx279133/`。也可以在 GitHub Actions 手动运行 [Build firmware](https://github.com/AndroidDeals/ZWRT/actions/workflows/build-firmware.yml)，选择 `sr1010-zwrt-cnjn` 分支即可。工作流使用同一份配置，按触发时的提交构建，产出 Sysupgrade、Initramfs、软件包清单以及构建 SHA、配置、feeds 和 SHA-256 清单。产物可从 Actions 下载；勾选发布选项才会生成 [GitHub Release](https://github.com/AndroidDeals/ZWRT/releases)。使用本仓库更新源时，在线更新只匹配 Max 的升级镜像。
+
+要对比代理核心，先固定测速服务器（记录服务器 ID）、代理节点、协议及 IPv4／IPv6，在同一台有线客户端上按 A→B→A 顺序各跑至少三次。通过代理面板确认**测服连接**命中了同一个出口，再记录下载／上传中位数、路由器每核 CPU 占用与 TCP 重传。另测一组纯直连作为基线。`mux_event_wait` 默认关闭，不作为 Honk 性能调优项。
 
 ## 致谢与许可
 

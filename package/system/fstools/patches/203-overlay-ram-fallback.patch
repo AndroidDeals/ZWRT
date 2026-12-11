@@ -31,5 +31,5 @@ fails, and log it.
 +		return ramoverlay();
 +	}
  
- 	/* The state and upper/work trees live here (a sub-directory if shared). */
- 	fs_overlay_dir(overlay_mp, ovl_data, sizeof(ovl_data));
+ 	/*
+ 	 * Check for extroot config in overlay (rootfs_data) and if present then

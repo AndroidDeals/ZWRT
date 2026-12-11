@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
 case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
-zte,zx279133-sr1010|zte,zx279133-sr1010-max)
+zte,zx279133-sr1010-max)
 	/etc/init.d/sr1010-netled enable
 	;;
 esac

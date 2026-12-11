@@ -10,7 +10,7 @@
 // is a newer firmware; the tag and the title of the release are free text.
 //
 //   fwupdate status              what is known, as JSON
-//   fwupdate check               ask GitHub for the latest release
+//   fwupdate check               find the latest compatible firmware on GitHub
 //   fwupdate download            fetch and verify the image of that release
 //   fwupdate cancel              stop a running download
 //   fwupdate verify              check the downloaded image before installing
@@ -29,6 +29,7 @@ const CHECK_FILE = STATE_DIR + '/check.json';
 const DOWNLOAD_FILE = STATE_DIR + '/download.json';
 const IMAGE = STATE_DIR + '/firmware.bin';
 const DEFAULT_REPO = 'cnjn/immortalwrt';
+const ZWRT_REPO = 'AndroidDeals/ZWRT';
 const CHECK_INTERVAL = 86400;
 const RETRY_INTERVAL = 3600;
 
@@ -122,8 +123,22 @@ function curl(cfg, args) {
 	return err;
 }
 
-function release_image(rel) {
+function device_profile() {
+	let board = trim(fs.readfile('/tmp/sysinfo/board_name') || '');
+	return board == 'zte,zx279133-sr1010-max' ? 'zte_zxslc-sr1010-max' : '';
+}
+
+function image_matches(name, profile) {
+	let prefix = profile + '-';
+	return length(profile) > 0 && substr(name || '', 0, length(prefix)) == prefix &&
+		match(substr(name, length(prefix)), /^r[0-9]+(\+[0-9]+)?-[0-9a-f]+\.bin$/) != null;
+}
+
+function release_image(rel, profile) {
 	for (let a in rel.assets || []) {
+		if (profile != null && !image_matches(a.name, profile))
+			continue;
+
 		let m = match(a.name, /-(r[0-9]+(\+[0-9]+)?-[0-9a-f]+)\.bin$/);
 
 		if (!m)
@@ -146,7 +161,10 @@ function release_image(rel) {
 function check() {
 	let cfg = config();
 	let prev = read_json(CHECK_FILE) || {};
-	let url = cfg.api_url || sprintf('https://api.github.com/repos/%s/releases/latest', cfg.repo);
+	let profile = lc(cfg.repo) == lc(ZWRT_REPO) ? device_profile() : null;
+	let list = profile != null && !cfg.api_url;
+	let url = cfg.api_url || sprintf('https://api.github.com/repos/%s/releases%s', cfg.repo,
+		list ? '?per_page=100' : '/latest');
 	let out = STATE_DIR + '/release.json';
 	let err = curl(cfg, [ '--connect-timeout', '10', '--max-time', '20',
 		'-H', 'Accept: application/vnd.github+json', '-o', out, url ]);
@@ -154,20 +172,40 @@ function check() {
 
 	fs.unlink(out);
 
-	if (!err && type(rel) != 'object')
-		err = 'GitHub sent something that is not a release';
+	let image;
+	if (!err && list && type(rel) == 'array') {
+		let best;
+		for (let candidate in rel) {
+			if (candidate.draft || candidate.prerelease)
+				continue;
+			let img = release_image(candidate, profile);
+			if (!img?.sha256 || (image && img.parsed.count <= image.parsed.count))
+				continue;
+			best = candidate;
+			image = img;
+		}
+		rel = best;
+	}
+	else if (!err && !list && type(rel) == 'object') {
+		image = release_image(rel, profile);
+	}
+	else if (!err) {
+		err = 'GitHub returned an unexpected release response';
+	}
 
 	let result = { time: time(), error: err, release: prev.release };
 
 	if (!err)
-		result.release = {
+		result.release = rel ? {
 			tag: rel.tag_name,
 			name: rel.name || rel.tag_name,
 			url: rel.html_url,
 			published: rel.published_at,
 			notes: rel.body,
-			image: release_image(rel)
-		};
+			image
+		} : null;
+	else if (profile != null && !image_matches(result.release?.image?.name, profile))
+		result.release = null;
 
 	write_json(CHECK_FILE, result);
 
@@ -204,6 +242,11 @@ function status() {
 	let chk = read_json(CHECK_FILE);
 	let img = chk?.release?.image;
 	let update = 'unknown';
+	if (lc(cfg.repo) == lc(ZWRT_REPO) && !image_matches(img?.name, device_profile())) {
+		if (chk)
+			chk.release = null;
+		img = null;
+	}
 
 	if (!chk?.release)
 		update = 'unchecked';
@@ -258,6 +301,8 @@ function download() {
 
 	if (!img?.url || !img?.sha256)
 		return 'The latest release has no image with a revision and a SHA-256 digest';
+	if (lc(cfg.repo) == lc(ZWRT_REPO) && !image_matches(img.name, device_profile()))
+		return 'No firmware for this device; check for updates again';
 
 	if (cur.state == 'ready' && cur.sha256 == img.sha256)
 		return null;
@@ -337,6 +382,9 @@ function verify() {
 
 	if (st.state != 'ready')
 		return 'No downloaded image';
+
+	if (lc(config().repo) == lc(ZWRT_REPO) && !image_matches(st.name, device_profile()))
+		return 'The downloaded image is for another device';
 
 	if (sha256(IMAGE) != st.sha256)
 		return 'The downloaded image has changed since it was verified';

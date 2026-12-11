@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Pack an OpenWrt kernel (+ optional rootfs) into the ZXSLC SR1010 format.
-
-The output byte-for-byte matches the vendor upgrade package layout, so the
-same file installs from the vendor web UI or from OpenWrt sysupgrade, letting
-the two systems swap in place on dual-slot SR1010 or boot the 16 MiB kernel
-slot (`--kernel-only`, `H_FS_SIZE = 0`) on merged UBI `sr1010-max`.
+"""Pack an OpenWrt FIT kernel for the 16 MiB SR1010 Max boot partition.
 
   0x000  outer magic (16 bytes)
   0x010  header_offset, 0 = unsigned package (vendor VerifySign is skipped)
@@ -13,7 +8,6 @@ slot (`--kernel-only`, `H_FS_SIZE = 0`) on merged UBI `sr1010-max`.
   0x214  body: vendor U-Boot (0x180000)
                 | kernel magic (32) + AES-128-ECB(FIT)
                 | pad to erase block
-                | [optional squashfs rootfs (plain) or dummy stub]
 
 The vendor U-Boot decrypts the kernel before bootm and CRC-checks the U-Boot,
 kernel and (when H_FS_SIZE > 0) rootfs regions. When H_FS_SIZE == 0, stage-2
@@ -38,10 +32,8 @@ VER_HDR_SIZE = 0x200
 UBOOT_SIZE = 0x180000
 BLOCK = 0x20000
 
-# Each stock firmware slot is 41 MiB (`sr1010-max` overrides to 16 MiB via
-# `--slot-size 0x1000000`). The version header takes one more block after the
-# body, and a few blocks may be bad, so keep room for both.
-SLOT_SIZE = 0x2900000
+# Reserve room for the version header and bad blocks in the 16 MiB slot.
+SLOT_SIZE = 0x1000000
 SLOT_SPARE_BLOCKS = 8
 
 BODY_OFS = 0x214          # body start in an unsigned package
@@ -159,34 +151,15 @@ def main():
     components = Path(__file__).resolve().parents[4] / "package/firmware/zte/flies"
     ap.add_argument("--header", default=str(components / "sr1010-header.bin"))
     ap.add_argument("--uboot", default=str(components / "sr1010-uboot.bin"))
-    ap.add_argument("--kernel-only", action="store_true",
-                    help="pack U-Boot + kernel only (H_FS_SIZE=0 for UBI rootfs)")
-    ap.add_argument("--dummy-rootfs", action="store_true",
-                    help="attach a 4 KiB stub rootfs (for initramfs factory transit images)")
     ap.add_argument("--slot-size", type=lambda x: int(x, 0), default=SLOT_SIZE,
                     help="target partition size in bytes (default: %#x)" % SLOT_SIZE)
     ap.add_argument("kernel", help="OpenWrt FIT image (.itb)")
-    ap.add_argument("rootfs_or_output", help="squashfs root filesystem (or output path with --kernel-only/--dummy-rootfs)")
-    ap.add_argument("output", nargs="?", help="output package path")
+    ap.add_argument("output", help="output kernel-slot package path")
     ap.add_argument("-v", "--version", help="version string (default: template)")
     ap.add_argument("-p", "--product", help="product string (default: template)")
     ap.add_argument("-b", "--build", help="build time string (default: template)")
     ap.add_argument("--openssl", default="openssl", help="openssl binary")
     args = ap.parse_args()
-
-    if args.kernel_only and args.dummy_rootfs:
-        sys.exit("--kernel-only and --dummy-rootfs are mutually exclusive")
-
-    if args.kernel_only or args.dummy_rootfs:
-        output_path = args.output if args.output is not None else args.rootfs_or_output
-        # Stage-2 zteboot_verify_fs (@ 0x2f75c) recognizes SquashFS magic "hsqs"
-        # as fs_type=4 while keeping the dummy transit rootfs compact (4 KiB).
-        rootfs = b"hsqs" + b"\x00" * 4092 if args.dummy_rootfs else b""
-    else:
-        if args.output is None:
-            sys.exit("missing output argument (provide <kernel> <rootfs> <output>)")
-        output_path = args.output
-        rootfs = Path(args.rootfs_or_output).read_bytes()
 
     hdr, uboot = load_components(args.header, args.uboot)
     uboot = patch_uboot(uboot)
@@ -195,16 +168,12 @@ def main():
     enc_kernel = aes_ecb(fit, args.openssl)
     kernel_region = KERNEL_MAGIC + enc_kernel
 
-    # Body: U-Boot | kernel region | pad to block | [optional rootfs]
+    # Body: U-Boot | kernel region | pad to block
     body = bytearray(uboot)
     body += kernel_region
     pad = (-len(body)) % BLOCK
     body += b"\xff" * pad
-    fs_body_ofs = len(body)
-    body += rootfs
-
     kernel_file_ofs = BODY_OFS + UBOOT_SIZE + len(KERNEL_MAGIC)
-    fs_file_ofs = BODY_OFS + fs_body_ofs
 
     if args.version:
         put_str(hdr, H_VERSION, 32, args.version)
@@ -216,18 +185,15 @@ def main():
     max_body = args.slot_size - (1 + SLOT_SPARE_BLOCKS) * BLOCK
     if max_body <= 0 or len(body) > max_body:
         sys.exit("the image does not fit the target slot (%#x): body %#x bytes, "
-                 "at most %#x (rootfs is %#x bytes)"
-                 % (args.slot_size, len(body), max_body, len(rootfs)))
-
-    fs_crc = crc32(rootfs) if len(rootfs) > 0 else 0
+                 "at most %#x" % (args.slot_size, len(body), max_body))
 
     put_u32(hdr, H_FW_SIZE, len(body))
     put_u32(hdr, H_KERNEL_SIZE, len(enc_kernel))
     put_u32(hdr, H_KERNEL_FILEOFS, kernel_file_ofs)
     put_u32(hdr, H_KERNEL_CRC, crc32(enc_kernel))
-    put_u32(hdr, H_FS_SIZE, len(rootfs))
-    put_u32(hdr, H_FS_FILEOFS, fs_file_ofs)
-    put_u32(hdr, H_FS_CRC, fs_crc)
+    put_u32(hdr, H_FS_SIZE, 0)
+    put_u32(hdr, H_FS_FILEOFS, BODY_OFS + len(body))
+    put_u32(hdr, H_FS_CRC, 0)
     put_u32(hdr, H_UBOOT_CRC, crc32(uboot))
     put_u32(hdr, H_BOOT_INCLUDED, 0)      # never update the dedicated bootloader partition
 
@@ -239,21 +205,15 @@ def main():
     out += hdr
     out += body
 
-    Path(output_path).write_bytes(out)
+    Path(args.output).write_bytes(out)
 
     # Self-check: re-verify every CRC the bootloader validates.
     assert crc32(bytes(hdr[:H_CRC])) == struct.unpack_from("<I", hdr, H_CRC)[0]
     assert crc32(bytes(hdr[:H_CRC2])) == struct.unpack_from("<I", hdr, H_CRC2)[0]
-    if len(rootfs) > 0:
-        assert crc32(out[fs_file_ofs:fs_file_ofs + len(rootfs)]) == fs_crc
-    else:
-        assert struct.unpack_from("<I", hdr, H_FS_SIZE)[0] == 0
-        assert struct.unpack_from("<I", hdr, H_FS_CRC)[0] == 0
     assert crc32(out[kernel_file_ofs:kernel_file_ofs + len(enc_kernel)]) == crc32(enc_kernel)
 
-    print("wrote %s: %d bytes (body %#x, kernel %#x, rootfs %#x @ %#x)"
-          % (output_path, len(out), len(body), len(enc_kernel),
-             len(rootfs), fs_file_ofs), file=sys.stderr)
+    print("wrote %s: %d bytes (body %#x, kernel %#x)"
+          % (args.output, len(out), len(body), len(enc_kernel)), file=sys.stderr)
 
 
 if __name__ == "__main__":

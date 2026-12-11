@@ -4,11 +4,31 @@
  			if (eth_proto == ETH_P_IP) {
  				is_v6 = false;
  			} else if (eth_proto == ETH_P_IPV6) {
--				is_v6 = true;
-+				/* Full-L2 IPv6 on SR1010 stalls with direct-TUN.
-+				 * Leave the frame intact for normal DSA/IP receive.
-+				 */
-+				goto fallback;
++				/* SR1010 Max full-L2 IPv6 uses the normal RX path. */
++				if (eth->tun_full_l2_ipv6_fallback)
++					goto fallback;
+ 				is_v6 = true;
  			} else {
  				eth->tun_diag.d_l3++;
  				return false;
+--- a/drivers/net/ethernet/zte/zx279133-main.c
++++ b/drivers/net/ethernet/zte/zx279133-main.c
+@@ -1433,6 +1433,8 @@
+ 	eth->dev = dev;
+ 	eth->ndev = ndev;
++	eth->tun_full_l2_ipv6_fallback =
++		of_machine_is_compatible("zte,zx279133-sr1010-max");
+ 	eth->is_zx279132 = of_device_is_compatible(dev->of_node,
+ 						    "zte,zx279132-nppt");
+ 	eth->active_global_wan_port = ZX279133_WAN_PORT_NONE;
+ 	eth->pon_mode = 7;
+--- a/drivers/net/ethernet/zte/zx279133.h
++++ b/drivers/net/ethernet/zte/zx279133.h
+@@ -999,6 +999,7 @@ struct zx279133_eth {
+ 	struct device *dev;
+ 	struct net_device *ndev;
+ 	struct net_device *lan_ndev;
++	bool tun_full_l2_ipv6_fallback;
+ 	/*
+ 	 * LAN ports switched to WAN-type in the PPU, one bit per transport VID
+ 	 * from ZX279133_LAN_TRANSPORT_VID_MIN; written under datapath_lock.

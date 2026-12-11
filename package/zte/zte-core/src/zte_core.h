@@ -614,12 +614,6 @@ void zc_sqm_append_mac_apps_cat_json(const struct zc_oaf_catalog *app_cat,
 int sqm_npu_ctl_main(int argc, char **argv);
 int sqm_npu_autorate_main(int argc, char **argv);
 
-#if defined(ZTE_CORE_ENABLE_PON) && ZTE_CORE_ENABLE_PON
-int zte_pond_main(int argc, char **argv);
-int zte_ponctl_main(int argc, char **argv);
-int zte_pon_calibrate_main(int argc, char **argv);
-#endif
-
 #if defined(ZTE_CORE_ENABLE_FWSLOT) && ZTE_CORE_ENABLE_FWSLOT
 int zte_fwslot_main(int argc, char **argv);
 #endif

@@ -2,14 +2,47 @@
 'require view';
 'require uci';
 'require form';
+'require rpc';
+'require ui';
+
+var applyConfig = rpc.declare({
+	object: 'luci.ap_modem',
+	method: 'apply',
+	expect: { ok: false }
+});
+
+var getStatus = rpc.declare({
+	object: 'luci.ap_modem',
+	method: 'status',
+	expect: { ok: true }
+});
+
+function notifyFailure() {
+	ui.addNotification(null, E('p', {},
+		_('AP / modem configuration could not be applied. Check the management addresses and the system log.')), 'error');
+}
 
 return view.extend({
 	load: function() {
-		return uci.load('ap_modem');
+		return Promise.all([uci.load('ap_modem'), getStatus()]);
 	},
 
-	render: function() {
+	handleSaveApply: function(ev, mode) {
+		return this.handleSave(ev).then(function() {
+			document.addEventListener('uci-applied', function() {
+				applyConfig().then(function(ok) {
+					if (!ok)
+						notifyFailure();
+				}, notifyFailure);
+			}, { once: true });
+			ui.changes.apply(mode == '0');
+		});
+	},
+
+	render: function(data) {
 		var m, s, o, ss;
+		if (!data[1])
+			notifyFailure();
 
 		m = new form.Map('ap_modem', _('Access AP / Modem'),
 			_('Allows clients in the local network to access AP or modem on different subnet.'));
