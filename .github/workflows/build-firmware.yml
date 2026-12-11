@@ -193,7 +193,7 @@ jobs:
         id: build
         run: |
           set -o pipefail
-          make -j"${JOBS}" 2>&1 | tee build.log
+          make -j"${JOBS}" V=s 2>&1 | tee build.log
 
       - name: Verify kernel modules
         run: |
