@@ -4,17 +4,16 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=honk
 PKG_VERSION:=2026.12.08~75ce112
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=AGPL-3.0-only
-PKG_BUILD_DEPENDS:=apk/host
 RSTRIP:=:
 
-# Repackage the upstream static AArch64 binary with this firmware's kmod
-# dependencies. Do not install the upstream OpenWrt APK into the image.
-PKG_SOURCE:=honk-$(subst ~,.,$(PKG_VERSION))-r1-aarch64_generic-openwrt-25.12.6.apk
-PKG_SOURCE_URL:=https://github.com/QiuSimons/luci-app-daeuniverse/releases/download/daeuniverse_2.0.0-r6_honk_2026.12.08_75ce112_dae_2026.12.05_6eb099a
-PKG_HASH:=ae2f1d5b2f91e7a8e38e357421ae22e6a1ee201689800b99fc8ba872f84ed8a4
-PKG_UNPACK:=:
+PKG_SOURCE_VERSION:=75ce11267ea3fb36bc39439faf73e09da01d33c2
+PKG_SOURCE:=honk-$(PKG_SOURCE_VERSION).tar.gz
+PKG_SOURCE_URL:=https://codeload.github.com/daeuniverse/honk/tar.gz/
+PKG_SOURCE_URL_FILE:=$(PKG_SOURCE_VERSION)
+PKG_HASH:=61c2012839eb0fd12f56060c4efc74c6fe6402c3b4e992a0f5b717c54c34308f
+PKG_BUILD_DIR:=$(BUILD_DIR)/honk-$(PKG_SOURCE_VERSION)
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -28,12 +27,14 @@ define Package/honk
 endef
 
 define Build/Compile
-	$(STAGING_DIR_HOST)/bin/apk extract --allow-untrusted --destination $(PKG_BUILD_DIR) $(DL_DIR)/$(PKG_SOURCE)
+	STAGING_DIR="$(STAGING_DIR)" \
+		HONK_TARGET_CROSS="$(TARGET_CROSS)" \
+		bash $(CURDIR)/build-honk.sh "$(PKG_BUILD_DIR)"
 endef
 
 define Package/honk/install
 	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/usr/bin/honk-core $(1)/usr/bin/
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/target/aarch64-unknown-linux-musl/release-musl/honk-core $(1)/usr/bin/
 endef
 
 $(eval $(call BuildPackage,honk))

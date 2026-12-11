@@ -1,0 +1,139 @@
+diff --git a/crates/honk-config/src/share_link/options.rs b/crates/honk-config/src/share_link/options.rs
+index 9a7cfb3..bc30bb9 100644
+--- a/crates/honk-config/src/share_link/options.rs
++++ b/crates/honk-config/src/share_link/options.rs
+@@ -297,10 +297,22 @@ pub(super) fn apply_tls(
+         if let Some(value) = verification {
+             tls.skip_cert_verify = value;
+         }
+-        tls.pin_sha256 = query
+-            .get("pinSHA256")
+-            .or_else(|| query.get("pin_sha256"))
+-            .cloned();
++        tls.pin_sha256 = if protocol == NodeProtocol::Hysteria2 && !tls.skip_cert_verify {
++            // Some Hysteria2 exporters emit an empty pin placeholder even
++            // when normal certificate verification is enabled.
++            ["pinSHA256", "pin_sha256"].into_iter().find_map(|key| {
++                query
++                    .values(key)
++                    .filter(|value| !value.is_empty())
++                    .last()
++                    .map(str::to_owned)
++            })
++        } else {
++            query
++                .get("pinSHA256")
++                .or_else(|| query.get("pin_sha256"))
++                .cloned()
++        };
+         super::ech::apply_ech(tls, query, source)?;
+         if reality {
+             tls.enabled = true;
+diff --git a/crates/honk-config/tests/share_link.rs b/crates/honk-config/tests/share_link.rs
+index 5581a7c..0261a69 100644
+--- a/crates/honk-config/tests/share_link.rs
++++ b/crates/honk-config/tests/share_link.rs
+@@ -1112,6 +1112,35 @@ fn shadowrocket_hysteria2_peer_preserves_sni_and_identity() {
+     }
+ }
+ 
++#[test]
++fn hysteria2_empty_pin_placeholder_keeps_certificate_verification() {
++    let base = "hysteria2://secret@example.com:443";
++    let original = Node::from_share_link(base).unwrap();
++    for query in ["pinSHA256=&insecure=0&allowInsecure=0", "pin_sha256="] {
++        let node = Node::from_share_link(&format!("{base}?{query}")).unwrap();
++        let tls = node.tls().unwrap();
++        assert_eq!(tls.pin_sha256, None);
++        assert!(!tls.skip_cert_verify);
++        assert_eq!(node.id, original.id);
++    }
++
++    let pin = "ab".repeat(32);
++    for value in [pin.as_str(), "invalid"] {
++        let node = Node::from_share_link(&format!("{base}?pinSHA256=&pin_sha256={value}")).unwrap();
++        assert_eq!(node.tls().unwrap().pin_sha256.as_deref(), Some(value));
++    }
++    let node = Node::from_share_link(&format!(
++        "{base}?pinSHA256={pin}&pinSHA256=&pin_sha256=invalid"
++    ))
++    .unwrap();
++    assert_eq!(
++        node.tls().unwrap().pin_sha256.as_deref(),
++        Some(pin.as_str())
++    );
++    let insecure = Node::from_share_link(&format!("{base}?pinSHA256=&insecure=1")).unwrap();
++    assert_eq!(insecure.tls().unwrap().pin_sha256.as_deref(), Some(""));
++}
++
+ #[test]
+ fn test_hysteria2_embedded_hop_ports() {
+     // Official client style: the hop set lives in the authority; the first
+diff --git a/crates/honk-outbound/src/tls/pin_tests.rs b/crates/honk-outbound/src/tls/pin_tests.rs
+index 7a20df9..af71aa5 100644
+--- a/crates/honk-outbound/src/tls/pin_tests.rs
++++ b/crates/honk-outbound/src/tls/pin_tests.rs
+@@ -36,6 +36,24 @@ fn invalid_pin_fails_closed() {
+     assert!(build_connector(&node).is_err());
+ }
+ 
++#[test]
++fn hysteria2_empty_pin_placeholder_passes_tls_preflight() {
++    let base = "hysteria2://secret@example.com:443";
++    for query in ["pinSHA256=&insecure=0", "pin_sha256="] {
++        let node = Node::from_share_link(&format!("{base}?{query}")).unwrap();
++        assert!(!node.tls().unwrap().skip_cert_verify);
++        validate_connector_config(&node).unwrap();
++    }
++    for query in [
++        "pinSHA256=invalid",
++        "pinSHA256=%20",
++        "pinSHA256=&insecure=1",
++    ] {
++        let node = Node::from_share_link(&format!("{base}?{query}")).unwrap();
++        assert!(validate_connector_config(&node).is_err());
++    }
++}
++
+ #[test]
+ fn non_tls_node_connector_returns_error() {
+     let node = Node {
+diff --git a/doc/en/reference/nodes.md b/doc/en/reference/nodes.md
+index 80c3891..8734a56 100644
+--- a/doc/en/reference/nodes.md
++++ b/doc/en/reference/nodes.md
+@@ -166,7 +166,7 @@ Pins the leaf certificate; a match replaces chain and hostname verification on a
+ 
+ The link sources are `pinSHA256` and, when that is absent, `pin_sha256`. The default is `null`.
+ 
+-honk rejects an empty or malformed pin; it never falls back to PKI.
++If certificate verification is enabled, Hysteria2 share links discard exactly empty pin values before applying the usual alias and last-value precedence, then use normal PKI if no pin remains. Elsewhere an empty pin is rejected. A selected malformed nonempty pin is always rejected.
+ 
+ ```dae
+ node {
+diff --git a/doc/zh-TW/reference/nodes.md b/doc/zh-TW/reference/nodes.md
+index 86509a6..e7ded5a 100644
+--- a/doc/zh-TW/reference/nodes.md
++++ b/doc/zh-TW/reference/nodes.md
+@@ -166,7 +166,7 @@ node {
+ 
+ 連結來源為 `pinSHA256`，缺失時取 `pin_sha256`。預設 `null`。
+ 
+-honk 會拒絕空值或格式錯誤的 pin，不回退到 PKI。
++開啟憑證驗證時，Hysteria2 分享連結先移除完全為空的 pin 值，再依一般別名優先順序及同名鍵取最後值的規則選擇；沒有剩餘的 pin 時使用一般 PKI 驗證。其他路徑仍拒絕空 pin，選中的非空 pin 格式錯誤時也會被拒絕。
+ 
+ ```dae
+ node {
+diff --git a/doc/zh/reference/nodes.md b/doc/zh/reference/nodes.md
+index e038e54..59671e1 100644
+--- a/doc/zh/reference/nodes.md
++++ b/doc/zh/reference/nodes.md
+@@ -166,7 +166,7 @@ node {
+ 
+ 链接来源为 `pinSHA256`，缺失时取 `pin_sha256`。默认 `null`。
+ 
+-honk 会拒绝空值或格式错误的 pin，不回退到 PKI。
++开启证书校验时，Hysteria2 分享链接先移除完全为空的 pin 值，再按常规别名优先级及同名键取最后值的规则选择；没有剩余的 pin 时使用常规 PKI 校验。其他路径仍拒绝空 pin，选中的非空 pin 格式错误时也会被拒绝。
+ 
+ ```dae
+ node {
