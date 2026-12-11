@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-maofan
 PKG_VERSION:=1.2.0
-PKG_RELEASE:=2
+PKG_RELEASE:=5
 PKG_SOURCE_VERSION:=938b93a515b83aab98c50393a21174984af80de6
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_SOURCE_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/huladabang/luci-theme-maofan/tar.gz/
