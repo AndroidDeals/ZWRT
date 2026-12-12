@@ -19,7 +19,7 @@ define Device/zte_zxslc-sr1010-max
 	kmod-gpio-button-hotplug kmod-zte-rtl8372n \
 	kmod-usb-core kmod-usb-storage kmod-usb-storage-uas kmod-loop \
 	dnsmasq-full ip-full firewall4 nftables-json iperf3 \
-	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-maofan \
+	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-smartisan \
 	luci-proto-ipv6 luci-proto-ppp ppp ppp-mod-pppoe \
 	odhcp6c odhcpd-ipv6only \
 	uhttpd uhttpd-mod-ubus openssh-sftp-server \

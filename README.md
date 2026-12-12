@@ -8,7 +8,7 @@
 | --- | --- |
 | 路由与硬件转发 | 普通 PPPoE、fw4 流表卸载和 ZTE NPU 硬件转发；不内置 mwan3、SyncDial 或同步拨号后端。 |
 | 网口 | 1× 2.5GbE WAN + 4× 2.5GbE LAN。从 WAN 向右依次为 LAN1、LAN2、LAN3、LAN4。 |
-| LuCI | MaoFan 为默认主题，定制镜像包含 MaoFan 仪表盘及数据采集服务；Bootstrap 和 Vantage 可选。 |
+| LuCI | Smartisan 为默认主题，Bootstrap 和 Vantage 可选。 |
 | Honk | `honk 2026.12.08~75ce112-r1` 与 `luci-app-daeuniverse 2.0.0-r6`，内核启用 BTF。定制镜像不内置 Prism 或旧 dae 核心。 |
 | AP / 光猫管理 | LuCI「网络 → 访问 AP / 光猫」可为物理接口配置管理子网地址，保留原来的 PPPoE 上网方式。 |
 
@@ -60,5 +60,5 @@ make -j"$(nproc)"
 ## 致谢与许可
 
 - 固件基于 [OpenWrt](https://openwrt.org/)、[ImmortalWrt](https://github.com/immortalwrt/immortalwrt) 和 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)。
-- 定制包集参考 [cnjn/immortalwrt](https://github.com/cnjn/immortalwrt)，并集成 [zte-mesh](https://github.com/cnjn/zte-mesh)、[MaoFan](https://github.com/huladabang/luci-theme-maofan)、[Honk](https://github.com/daeuniverse/honk) 与 [LuCI daeuniverse](https://github.com/QiuSimons/luci-app-daeuniverse)。
+- 定制包集参考 [cnjn/immortalwrt](https://github.com/cnjn/immortalwrt)，并集成 [zte-mesh](https://github.com/cnjn/zte-mesh)、[Smartisan](https://github.com/AndroidDeals/luci-theme-smartisan)、[Honk](https://github.com/daeuniverse/honk) 与 [LuCI daeuniverse](https://github.com/QiuSimons/luci-app-daeuniverse)。
 - 项目许可见 [`COPYING`](COPYING)；各第三方软件包适用各自的许可证。
