@@ -196,10 +196,10 @@ msgstr "本固件的版本号未知，无法与最新发布比较。"
 
 #: htdocs/luci-static/resources/view/system/fwupdate.js:112
 msgid ""
-"The router downloads %s (%1024.2mB) from GitHub, checks its SHA-256 against "
-"the release and installs it into the other firmware slot. It then restarts "
-"into the new firmware. Do not switch the router off while it does this."
-msgstr "路由器会从 GitHub 下载 %s（%1024.2mB），按发布页的 SHA-256 校验后写入另一个固件槽位，然后重启进入新固件。期间请不要断电。"
+"The router downloads %s (%1024.2mB) from GitHub and verifies its SHA-256 "
+"against the release. It then replaces the firmware in the current slot and "
+"restarts into the new firmware. Do not disconnect power during this process."
+msgstr "路由器会从 GitHub 下载 %s（%1024.2mB），并按发布页的 SHA-256 校验。校验通过后，将覆盖当前槽位中的固件，然后重启进入新固件。期间请勿断电。"
 
 #: htdocs/luci-static/resources/view/system/fwupdate.js:262
 msgid ""
