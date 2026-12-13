@@ -1,0 +1,168 @@
+--- a/crates/honk-core/src/native_api/providers.rs
++++ b/crates/honk-core/src/native_api/providers.rs
+@@ -572,12 +572,17 @@
+                 }
+             }
+             Err(code) => {
++                // Only expose the classified stage, never the URL or raw error.
++                let details = load
++                    .fetch
++                    .filter(|_| code == "fetch_failed")
++                    .map(|failure| json!({"stage": failure.stage}));
+                 self.operations.fail(
+                     id,
+                     code,
+                     error_message(code)
+                         .unwrap_or("Provider refresh did not complete successfully."),
+-                    None,
++                    details,
+                 );
+             }
+         }
+--- a/crates/honk-core/src/native_api/providers/tests.rs
++++ b/crates/honk-core/src/native_api/providers/tests.rs
+@@ -230,7 +230,9 @@
+         .await
+         .unwrap();
+     respond(origin.next().await, "not a subscription").await;
+-    assert_eq!(fixture.terminal(&accepted).await["status"], "failed");
++    let failed = fixture.terminal(&accepted).await;
++    assert_eq!(failed["status"], "failed");
++    assert_eq!(failed["error"]["details"], json!({"stage": "parse_failed"}));
+     let after_fetch = fixture
+         .get(&format!("/api/v1/providers/{}", subscription.id))
+         .await;
+@@ -270,6 +272,45 @@
+         provider["last_error"]["details"],
+         json!({"diagnostic_code": "duplicate-node-id"})
+     );
++    fixture.stop().await;
++    origin.stop().await;
++}
++
++#[tokio::test]
++async fn periodic_http_failure_keeps_nodes_and_recovers_without_manual_refresh() {
++    let mut origin = Origin::new().await;
++    let mut subscription = origin.subscription();
++    subscription.update_interval = 1;
++    let path = format!("/api/v1/providers/{}", subscription.id);
++    let mut config = Config::default();
++    config.subscriptions.push(subscription);
++    let mut fixture = Fixture::start(config, None, Some(OLD), &mut origin).await;
++    let mut socket = origin.next().await;
++    socket
++        .write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
++        .await
++        .unwrap();
++    drop(socket);
++    let retry = origin.next().await;
++    let stale = fixture.get(&path).await;
++    assert_eq!(stale["status"], "stale");
++    assert_eq!(stale["node_count"], 1);
++    assert_eq!(stale["last_error"]["code"], "fetch_failed");
++    respond(retry, NEW).await;
++    fixture.publish().await;
++    timeout(WAIT, async {
++        loop {
++            let provider = fixture.get(&path).await;
++            if provider["status"] == "ok" {
++                assert!(provider["last_error"].is_null());
++                assert_eq!(provider["node_count"], 1);
++                break;
++            }
++            tokio::task::yield_now().await;
++        }
++    })
++    .await
++    .unwrap();
+     fixture.stop().await;
+     origin.stop().await;
+ }
+--- a/crates/honk-core/src/subscription/supervisor.rs
++++ b/crates/honk-core/src/subscription/supervisor.rs
+@@ -501,10 +501,15 @@
+         let _ = load;
+         drop(observations);
+         if current {
+-            self.providers
+-                .get_mut(&id)
+-                .unwrap()
+-                .finished(Instant::now(), result.as_ref().err().copied());
++            let provider = self.providers.get_mut(&id).unwrap();
++            let now = Instant::now();
++            provider.finished(now, result.as_ref().err().copied());
++            // An accepted manual refresh replaces the next scheduled download.
++            // Keep periodic cadence and failed-fetch backoff otherwise.
++            #[cfg(feature = "native-api")]
++            if report.is_some() && result.as_ref().is_ok_and(|reply| reply.outcome.accepted()) {
++                provider.reset_deadline(now);
++            }
+         }
+         #[cfg(feature = "native-api")]
+         if let Some((operation, load)) = report {
+--- a/crates/honk-core/src/subscription/supervisor/tests.rs
++++ b/crates/honk-core/src/subscription/supervisor/tests.rs
+@@ -31,6 +31,63 @@
+         provider.schedule,
+         ProviderSchedule::RefreshEligible(None)
+     ));
++}
++
++#[cfg(feature = "native-api")]
++#[test]
++fn manual_success_supersedes_imminent_periodic_refresh() {
++    use crate::native_api::{
++        events::EventHub,
++        operations::{OperationKind, OperationStore},
++        providers::RefreshOperation,
++    };
++    let id = uuid::Uuid::new_v4();
++    let mut sub = authorized(id, 1, "http://provider".into());
++    sub.subscription.update_interval = 3600;
++    let mut state = state();
++    state.reconcile(vec![sub.clone()]);
++    state.pending.clear();
++    state.flights.remove(&id);
++    state.providers.get_mut(&id).unwrap().schedule =
++        ProviderSchedule::RefreshEligible(Some(Instant::now() + Duration::from_secs(1)));
++    let instance = uuid::Uuid::new_v4().to_string();
++    let operations = Arc::new(OperationStore::new(
++        instance.clone(),
++        Arc::new(EventHub::new(instance.clone())),
++    ));
++    let reservation = operations
++        .reserve(
++            "control",
++            "POST",
++            &format!("/api/v1/providers/{id}/refresh"),
++            None,
++            b"",
++            OperationKind::ProviderRefresh,
++        )
++        .unwrap();
++    state.refresh(
++        sub.subscription.clone(),
++        Box::new(RefreshOperation {
++            display_name: sub.subscription.name.clone(),
++            display_url: sub.subscription.url.clone(),
++            display_download: None,
++            reservation,
++            operations,
++            instance,
++        }),
++    );
++    assert_eq!(state.pending.pop_front(), Some(id));
++    let accepted = Instant::now();
++    state.finish(
++        id,
++        Ok(SubscriptionMergeReply {
++            outcome: ReloadOutcome::Committed { generation: 2 },
++            node_count: 1,
++            authorized: vec![sub],
++            rejection: None,
++        }),
++    );
++    assert!(next_deadline(&state.providers[&id]).unwrap() >= accepted + Duration::from_secs(3600));
+ }
+ 
+ #[test]

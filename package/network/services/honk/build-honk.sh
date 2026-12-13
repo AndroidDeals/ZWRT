@@ -52,7 +52,7 @@ sysroot=$(rustc +"$stable" --print sysroot)
 # Use the target's unwind archive without affecting host build-script linking.
 unwind_dir="$sysroot/lib/rustlib/$target/lib/self-contained"
 export CARGO_PROFILE_RELEASE_MUSL_LTO=false CARGO_PROFILE_RELEASE_MUSL_CODEGEN_UNITS=8
-export GITHUB_REF=refs/tags/75ce112-zwrt-pinfix
+export GITHUB_REF=refs/tags/75ce112-zwrt-r3
 export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")"
 
 cargo +"$stable" rustc --locked -p honk-core --bin honk-core --profile release-musl \
