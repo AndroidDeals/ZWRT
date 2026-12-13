@@ -441,7 +441,10 @@ install_config() {
 reload_config() {
 	local rc=0
 	[ "$CHANGED_NET" != 1 ] || /etc/init.d/network reload || rc=1
-	[ "$CHANGED_FW" != 1 ] || /etc/init.d/firewall reload || rc=1
+	# fw4 resolves zone interfaces via netifd even when firewall UCI is unchanged.
+	if [ "$CHANGED_NET" = 1 ] || [ "$CHANGED_FW" = 1 ]; then
+		/etc/init.d/firewall reload || rc=1
+	fi
 	return "$rc"
 }
 
@@ -468,5 +471,6 @@ reload_service() {
 }
 
 service_triggers() {
+	# rpcd emits config.change on both apply and rollback, even if LuCI closes.
 	procd_add_reload_trigger "network" "ap_modem"
 }

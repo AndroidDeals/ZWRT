@@ -5,12 +5,6 @@
 'require rpc';
 'require ui';
 
-var applyConfig = rpc.declare({
-	object: 'luci.ap_modem',
-	method: 'apply',
-	expect: { ok: false }
-});
-
 var getStatus = rpc.declare({
 	object: 'luci.ap_modem',
 	method: 'status',
@@ -25,18 +19,6 @@ function notifyFailure() {
 return view.extend({
 	load: function() {
 		return Promise.all([uci.load('ap_modem'), getStatus()]);
-	},
-
-	handleSaveApply: function(ev, mode) {
-		return this.handleSave(ev).then(function() {
-			document.addEventListener('uci-applied', function() {
-				applyConfig().then(function(ok) {
-					if (!ok)
-						notifyFailure();
-				}, notifyFailure);
-			}, { once: true });
-			ui.changes.apply(mode == '0');
-		});
 	},
 
 	render: function(data) {

@@ -24,7 +24,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ap-modem
 PKG_VERSION:=1.0.4
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Turing <Turing@xusw.com>
 

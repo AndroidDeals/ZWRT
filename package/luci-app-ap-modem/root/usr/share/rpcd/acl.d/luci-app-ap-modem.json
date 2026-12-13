@@ -6,7 +6,6 @@
 			"uci": [ "ap_modem" ]
 		},
 		"write": {
-			"ubus": { "luci.ap_modem": [ "apply" ] },
 			"uci": [ "ap_modem" ]
 		}
 	}
