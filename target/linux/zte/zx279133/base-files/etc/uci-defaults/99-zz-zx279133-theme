@@ -8,13 +8,14 @@ marker="$(uci -q get luci.main.zx279133_theme)"
 
 uci -q delete luci.themes.Design
 uci -q delete luci.themes.Maofan
+uci -q delete luci.themes.Vantage
 uci -q set luci.themes.Smartisan=/luci-static/smartisan || exit 1
 
 case "$current" in
-	''|/luci-static/design|/luci-static/maofan)
+	''|/luci-static/design|/luci-static/maofan|/luci-static/vantage)
 		uci -q set luci.main.mediaurlbase=/luci-static/smartisan || exit 1
 		;;
-	/luci-static/bootstrap|/luci-static/vantage)
+	/luci-static/bootstrap)
 		if [ -z "$marker" ]; then
 			uci -q set luci.main.mediaurlbase=/luci-static/smartisan || exit 1
 		fi

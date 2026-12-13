@@ -125,10 +125,10 @@ jobs:
           KSYMS="ZTE_ZX279133_ETH ZTE_ZX279133_RTL8372N ZTE_ZX279133_LAN_CONDUIT"
 
           # 必选包：被 defconfig 丢弃就说明依赖不满足，直接失败
-          REQUIRED="$DRIVERS luci-theme-vantage luci-app-vantage luci-i18n-vantage-zh-cn luci-i18n-vantage-theme-zh-cn fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-ksmbd luci-app-ap-modem luci-i18n-ap-modem-zh-cn kmod-veth luci-app-daeuniverse honk kmod-sched-bpf kmod-nft-queue luci-theme-smartisan"
+          REQUIRED="$DRIVERS fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-ksmbd luci-app-ap-modem luci-i18n-ap-modem-zh-cn kmod-veth luci-app-daeuniverse honk kmod-sched-bpf kmod-nft-queue luci-theme-smartisan luci-theme-bootstrap"
           grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
           fail=0
-          if grep -E '^CONFIG_PACKAGE_([^=]*(mwan3|syncdial)|shellsync|luci-theme-design|luci-(theme|app)-maofan|maofan-data|luci-app-prism[^=]*|dae|luci-app-dae)=[ym]$' .config; then
+          if grep -E '^CONFIG_PACKAGE_([^=]*(mwan3|syncdial)|shellsync|luci-theme-design|luci-(theme|app)-(maofan|vantage)|luci-i18n-vantage-[^=]+|maofan-data|luci-app-prism[^=]*|dae|luci-app-dae)=[ym]$' .config; then
             echo '::error::Excluded packages were selected'
             fail=1
           fi
@@ -181,7 +181,7 @@ jobs:
           {
             echo "### 配置"
             echo '```'
-            grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(luci-theme-vantage|luci-app-vantage|luci-i18n-vantage|luci-i18n-ap-modem|luci-app-ap-modem|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
+            grep -E "^CONFIG_TARGET_zte|^CONFIG_PACKAGE_(luci-theme-(smartisan|bootstrap)|luci-i18n-ap-modem|luci-app-ap-modem|zte-mesh|zwrt-local|luci-app-zte-iptv|mcfast|fwupdate)|^CONFIG_KERNEL_(XDP|DEBUG_INFO|BPF)" .config || true
             echo '```'
             if [ -n "$dropped" ]; then echo "> 可选包丢弃:$dropped"; fi
           } >> $GITHUB_STEP_SUMMARY
@@ -242,8 +242,9 @@ jobs:
           mkdir firmware-release
           BASE="$OUT/immortalwrt-zte-zx279133-${DEVICE}"
           grep -Eq '^luci-theme-smartisan[[:space:]]' "$BASE.manifest"
-          if grep -E '^(luci-(theme|app)-maofan|maofan-data)[[:space:]]' "$BASE.manifest"; then
-            echo '::error::MaoFan packages are still present in the firmware'
+          grep -Eq '^luci-theme-bootstrap[[:space:]]' "$BASE.manifest"
+          if grep -E '^(luci-(theme|app)-(maofan|vantage)|luci-i18n-vantage-[^[:space:]]+|maofan-data)[[:space:]]' "$BASE.manifest"; then
+            echo '::error::MaoFan or Vantage packages are still present in the firmware'
             exit 1
           fi
           cp "$BASE-squashfs-sysupgrade.bin" "firmware-release/${DEVICE}-${REV}.bin"
@@ -286,7 +287,7 @@ jobs:
             --notes-file - <<EOF
           这是星云 MAX（SR1010 Max）的单槽固件，只适用于这个型号。
 
-          管理页面默认使用 Smartisan 主题。原来正在使用 MaoFan 的路由器，保留配置升级后会自动切换到 Smartisan。
+          管理页面默认使用 Smartisan 主题，也可以选 Bootstrap。本版已移除 Vantage 主题和仪表盘；原来正在使用 Vantage 或 MaoFan 的路由器，保留配置升级后会自动切换到 Smartisan。
 
           ### 已经刷了单槽版，怎么升级？
 
