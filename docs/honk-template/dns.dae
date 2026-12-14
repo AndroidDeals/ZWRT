@@ -1,0 +1,27 @@
+dns {
+    ipversion_prefer: 6
+    use_host: true
+    max_cache_size: 8192
+    upstream {
+        local: 'udp://127.0.0.1:53' -> direct
+        remote: 'https://dns.google/dns-query' -> Proxy
+    }
+    routing {
+        request {
+            qname(suffix: lan, local, home.arpa, in-addr.arpa, ip6.arpa) -> local
+            qname(suffix: windowsupdate.com, update.microsoft.com, download.windowsupdate.com, delivery.mp.microsoft.com, dl.delivery.mp.microsoft.com, www.msftconnecttest.com, dns.msftncsi.com) -> local
+            qname(geosite: category-ai-!cn, suffix: openai.com, chatgpt.com, anthropic.com, claude.ai, perplexity.ai, copilot.microsoft.com, gemini.google.com, aistudio.google.com, ai.google.dev) -> remote
+            qname(geosite: telegram, suffix: t.me, telegram.org, telegram.me, telegra.ph, telesco.pe) -> remote
+            qname(geosite: youtube, suffix: youtube.com, youtu.be, googlevideo.com, ytimg.com, youtube-nocookie.com) -> remote
+            qname(geosite: netflix, suffix: netflix.com, nflxvideo.net, nflximg.net, nflxso.net, nflxext.com) -> remote
+            qname(geosite: github, suffix: github.com, githubusercontent.com, githubassets.com, github.io, ghcr.io) -> remote
+            qname(geosite: microsoft, geosite: onedrive, suffix: onedrive.live.com, sharepoint.com, office.com, office365.com, microsoft365.com, teams.microsoft.com) -> remote
+            qname(suffix: cloudflare.com, cloudflare.net, cloudflare-dns.com, cloudflareinsights.com, cloudflarestream.com, pages.dev, workers.dev, r2.dev, cf-ipfs.com, jsdelivr.net) -> remote
+            qname(geosite: cn, suffix: cn) -> local
+            fallback: remote
+        }
+        response {
+            fallback: accept
+        }
+    }
+}

@@ -29,6 +29,8 @@
 
 **Honk 首次安装默认关闭。** 在 LuCI 的 daeuniverse 插件中选择 Honk 核心，填入自己的订阅或节点链接，再配置策略组与 DNS 后启用。Honk 配置位于 `/etc/daeuniverse/honk/`。公开源码和镜像不包含私人订阅、节点凭据或面板令牌。
 
+可从 [Honk 节点与分流模板](docs/honk-template/README.md) 开始：订阅直连下载，按地区和服务分组，附带 DNS 和流量规则。
+
 实机已验证 AnyTLS、VLESS 和 Hysteria2 节点可用，以及 AI、Telegram、YouTube、Netflix、GitHub、Microsoft 和 Cloudflare CDN 七组能分别命中规则。这些是实机配置示例，固件不预设服务组或出口。Microsoft 服务与 Windows Update 可以分别走代理和直连；Cloudflare CDN 适合按明确域名匹配，避免按共享 IP 段划分大量其他网站。Netflix 的验证覆盖网页连通和规则命中。
 
 如果 Hysteria2 分享链接包含空的 `pinSHA256=` 并导致当前核心拒绝加载，可移除这个空参数。已有的有效 pin、SNI 和证书校验选项应保留。

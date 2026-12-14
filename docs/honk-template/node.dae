@@ -1,0 +1,81 @@
+subscription {
+    '自用': 'https://subscription.example.invalid/replace-me' {
+        route: direct
+    }
+}
+
+group {
+    Proxy {
+        filter: subtag('自用')
+        policy: score
+    }
+    HK {
+        filter: subtag('自用') && name(keyword: '🇭🇰')
+        policy: score
+        final: Proxy
+    }
+    JP {
+        filter: subtag('自用') && name(keyword: '🇯🇵')
+        policy: score
+        final: Proxy
+    }
+    DE {
+        filter: subtag('自用') && name(keyword: '🇩🇪')
+        policy: score
+        final: Proxy
+    }
+    US {
+        filter: subtag('自用') && name(keyword: '🇺🇸')
+        policy: score
+        final: Proxy
+    }
+
+    SG {
+        filter: subtag('自用') && name(keyword: '🇸🇬')
+        policy: score
+        final: Proxy
+    }
+
+    AI {
+        filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
+        policy: select
+        default: 'JP'
+        final: Proxy
+    }
+    Telegram {
+        filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
+        policy: select
+        default: 'HK'
+        final: Proxy
+    }
+    YouTube {
+        filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
+        policy: select
+        default: 'HK'
+        final: Proxy
+    }
+    Netflix {
+        filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
+        policy: select
+        default: 'HK'
+        final: Proxy
+    }
+    GitHub {
+        filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
+        policy: select
+        default: 'Proxy'
+        final: Proxy
+    }
+    Microsoft {
+        filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
+        policy: select
+        default: 'Proxy'
+        final: Proxy
+    }
+    CloudflareCDN {
+        filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
+        policy: select
+        default: 'Proxy'
+        final: Proxy
+    }
+}

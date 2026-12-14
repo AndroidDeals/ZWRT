@@ -1,0 +1,16 @@
+routing {
+    pname(dnsmasq, zerotier-one) -> direct(must)
+    dip(geoip: private) && !dport(53) -> direct(must)
+    domain(suffix: windowsupdate.com, update.microsoft.com, download.windowsupdate.com, delivery.mp.microsoft.com, dl.delivery.mp.microsoft.com, www.msftconnecttest.com, dns.msftncsi.com) -> direct
+    domain(geosite: category-ai-!cn, suffix: openai.com, chatgpt.com, anthropic.com, claude.ai, perplexity.ai, copilot.microsoft.com, gemini.google.com, aistudio.google.com, ai.google.dev) -> AI
+    domain(geosite: telegram, suffix: t.me, telegram.org, telegram.me, telegra.ph, telesco.pe) -> Telegram
+    domain(geosite: youtube, suffix: youtube.com, youtu.be, googlevideo.com, ytimg.com, youtube-nocookie.com) -> YouTube
+    domain(geosite: netflix, suffix: netflix.com, nflxvideo.net, nflximg.net, nflxso.net, nflxext.com) -> Netflix
+    domain(geosite: github, suffix: github.com, githubusercontent.com, githubassets.com, github.io, ghcr.io) -> GitHub
+    domain(geosite: microsoft, geosite: onedrive, suffix: onedrive.live.com, sharepoint.com, office.com, office365.com, microsoft365.com, teams.microsoft.com) -> Microsoft
+    domain(suffix: cloudflare.com, cloudflare.net, cloudflare-dns.com, cloudflareinsights.com, cloudflarestream.com, pages.dev, workers.dev, r2.dev, cf-ipfs.com, jsdelivr.net) -> CloudflareCDN
+    dip(91.108.4.0/22, 91.108.8.0/22, 91.108.12.0/22, 91.108.16.0/22, 91.108.20.0/22, 91.108.56.0/22, 149.154.160.0/20, 185.76.151.0/24, '2001:67c:4e8::/48', '2001:b28:f23c::/47', '2001:b28:f23f::/48', '2a0a:f280::/32') -> Telegram
+    domain(geosite: cn, suffix: cn) -> direct
+    dip(geoip: cn) -> direct
+    fallback: Proxy
+}

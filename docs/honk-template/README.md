@@ -1,0 +1,9 @@
+# Honk 节点与分流模板
+
+这套配置来自星云 MAX 上使用的 Honk r3 设置。`node.dae` 包含订阅和 13 个策略组，`route.dae` 包含流量规则，`dns.dae` 包含 DNS 规则。三个文件配套使用。
+
+1. 把 [`node.dae`](node.dae) 里的 `https://subscription.example.invalid/replace-me` 换成自己的订阅地址，保留 `自用` 标签和 `route: direct`。地区组按节点名中的国旗筛选，没有匹配时回退到 `Proxy`。
+2. 备份路由器 `/etc/daeuniverse/honk/config.d/` 中原有的 `node.dae`、`route.dae` 和 `dns.dae`，再将模板的三个文件放入该目录。默认主配置 `config.dae` 会加载 `config.d/*.dae`；备份文件请放在这个目录之外，避免重复加载。
+3. 在 LuCI 的 daeuniverse 页面应用设置，确认订阅已加载节点、`Proxy` 有可用出口，再检查客户端上网是否正常。如果启用后上网异常，可先关闭 Honk，再恢复备份。
+
+订阅下载走直连，不依赖订阅里的节点。流量规则保留内网管理、国内网络和 Windows 更新直连，其余流量按服务分组或默认走 `Proxy`。DNS 保留 IPv6 优先：本地上游走直连，远程上游走 `Proxy`，所以代理组没有可用节点时，远程 DNS 也可能不可用。这套规则使用 Honk 的 GeoIP 和 Geosite 数据，路由器需已有这两份数据。
