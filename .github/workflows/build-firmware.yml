@@ -128,7 +128,7 @@ jobs:
           REQUIRED="$DRIVERS fwupdate luci-app-fwupdate zte-mesh luci-app-zte-mesh zwrt-local luci-app-ksmbd luci-app-ap-modem luci-i18n-ap-modem-zh-cn kmod-veth luci-app-daeuniverse honk kmod-sched-bpf kmod-nft-queue luci-theme-smartisan luci-theme-bootstrap"
           grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
           fail=0
-          if grep -E '^CONFIG_PACKAGE_([^=]*(mwan3|syncdial)|shellsync|luci-theme-design|luci-(theme|app)-(maofan|vantage)|luci-i18n-vantage-[^=]+|maofan-data|luci-app-prism[^=]*|dae|luci-app-dae)=[ym]$' .config; then
+          if grep -E '^CONFIG_PACKAGE_([^=]*(mwan3|syncdial)|shellsync|luci-theme-(design|aerowrt)|luci-(theme|app)-(maofan|vantage)|luci-i18n-vantage-[^=]+|maofan-data|luci-app-prism[^=]*|dae|luci-app-dae)=[ym]$' .config; then
             echo '::error::Excluded packages were selected'
             fail=1
           fi
@@ -243,8 +243,8 @@ jobs:
           BASE="$OUT/immortalwrt-zte-zx279133-${DEVICE}"
           grep -Eq '^luci-theme-smartisan[[:space:]]' "$BASE.manifest"
           grep -Eq '^luci-theme-bootstrap[[:space:]]' "$BASE.manifest"
-          if grep -E '^(luci-(theme|app)-(maofan|vantage)|luci-i18n-vantage-[^[:space:]]+|maofan-data)[[:space:]]' "$BASE.manifest"; then
-            echo '::error::MaoFan or Vantage packages are still present in the firmware'
+          if grep -E '^(luci-(theme|app)-(maofan|vantage)|luci-theme-aerowrt|luci-i18n-vantage-[^[:space:]]+|maofan-data)[[:space:]]' "$BASE.manifest"; then
+            echo '::error::MaoFan, Vantage or AeroWrt packages are still present in the firmware'
             exit 1
           fi
           cp "$BASE-squashfs-sysupgrade.bin" "firmware-release/${DEVICE}-${REV}.bin"
