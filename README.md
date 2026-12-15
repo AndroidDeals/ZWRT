@@ -1,6 +1,6 @@
 # ZWRT · 星云 MAX（SR1010 Max）
 
-`sr1010-zwrt-cnjn` 分支**只构建中兴星云 MAX（ZTE ZXSLC SR1010 Max）固件**。基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 ImmortalWrt 25.12.1 / Linux 7.3.7，唯一机型为 `zte_zxslc-sr1010-max`。
+`sr1010-zwrt-cnjn` 分支**只构建中兴星云 MAX（ZTE ZXSLC SR1010 Max）固件**。基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 ImmortalWrt 25.12.1 / Linux 7.3.9，唯一机型为 `zte_zxslc-sr1010-max`。
 
 ## 固件功能
 

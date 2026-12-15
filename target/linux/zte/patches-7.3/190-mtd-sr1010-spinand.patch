@@ -802,8 +802,8 @@ Subject: [PATCH] mtd: support SR1010 SPI NAND layout and bad blocks
 +	int (*prepare_read_only)(struct spinand_device *spinand);
 +	int (*check_read_only)(struct spinand_device *spinand);
  	bool cont_read_possible;
+ 	bool needs_cont_read_op;
  	int (*set_cont_read)(struct spinand_device *spinand,
- 			     bool enable);
 --- a/drivers/mtd/nand/spi/dosilicon.c
 +++ b/drivers/mtd/nand/spi/dosilicon.c
 @@ -58,6 +58,53 @@
