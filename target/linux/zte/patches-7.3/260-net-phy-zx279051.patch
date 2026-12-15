@@ -162,7 +162,7 @@ Subject: [PATCH] net: phy: add ZX279051 PHY support
 +#endif /* __ZX279051_FULLMASK_H */
 --- /dev/null
 +++ b/drivers/net/phy/zx279051.c
-@@ -0,0 +1,888 @@
+@@ -0,0 +1,893 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
 +#include <linux/bitfield.h>
@@ -172,6 +172,7 @@ Subject: [PATCH] net: phy: add ZX279051 PHY support
 +#include <linux/mdio.h>
 +#include <linux/mii.h>
 +#include <linux/module.h>
++#include <linux/of.h>
 +#include <linux/phy.h>
 +#include <linux/slab.h>
 +
@@ -882,8 +883,12 @@ Subject: [PATCH] net: phy: add ZX279051 PHY support
 +	adv = zx279051_an_adv_from_linkmode(phydev->advertising);
 +	ctrl1000 = linkmode_adv_to_mii_ctrl1000_t(phydev->advertising);
 +	if (linkmode_test_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
-+			      phydev->advertising))
++			      phydev->advertising)) {
 +		an_10g |= MDIO_AN_10GBT_CTRL_ADV2_5G;
++		/* Some ONTs repeatedly lose 2.5G training with master preference. */
++		if (of_machine_is_compatible("zte,zx279133-sr1010-max"))
++			an_10g &= ~MDIO_AN_10GBT_CTRL_MS_PORT_TYPE;
++	}
 +
 +	ret = zx279051_set_target_mode(phydev);
 +	if (ret)
