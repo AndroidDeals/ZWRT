@@ -2,5 +2,5 @@ src-git packages https://github.com/immortalwrt/packages.git^3f37537ae8f410bd300
 src-git luci https://github.com/fxfall/luci.git^ec5d914e15b1610f9c42a534b04e37af11f69b92
 src-git routing https://github.com/openwrt/routing.git^bfe1c696846e6c5bf69df97d155f639879cf9729
 src-git telephony https://github.com/openwrt/telephony.git^c58ec5a6703966dcccb53d0919698c8aba3a9ef5
-src-git zte_mesh https://github.com/AndroidDeals/zte-mesh.git^784c8ed7ef1d52fbd795c2cbb24cc07a23c757db
+src-git zte_mesh https://github.com/AndroidDeals/zte-mesh.git^b87b42e23efef112efcd44ebb5f4b2e74af57f2f
 src-git daeuniverse https://github.com/QiuSimons/luci-app-daeuniverse.git^4c2ef0a2ac045ead3eaee61b6e70cc1594d86e2d
