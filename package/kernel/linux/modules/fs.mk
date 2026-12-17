@@ -35,7 +35,7 @@ define KernelPackage/fs-afs
   SUBMENU:=$(FS_MENU)
   TITLE:=Andrew FileSystem client
   DEFAULT:=n
-  DEPENDS:=+kmod-rxrpc +kmod-dnsresolver +kmod-fs-netfs $(if $(call kernel_patchver_ge,6.18),+kmod-crypto-krb5)
+  DEPENDS:=+kmod-rxrpc +kmod-dnsresolver +kmod-fs-netfs +LINUX_6_18:kmod-crypto-krb5 +LINUX_7_3:kmod-crypto-krb5
   KCONFIG:=\
 	CONFIG_AFS_FS=m \
 	CONFIG_AFS_DEBUG=n \
