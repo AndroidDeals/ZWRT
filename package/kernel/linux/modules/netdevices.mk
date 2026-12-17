@@ -1438,7 +1438,8 @@ define KernelPackage/ixgbe
   KCONFIG:=CONFIG_IXGBE \
     CONFIG_IXGBE_HWMON=y \
     CONFIG_IXGBE_DCA=n \
-    CONFIG_IXGBE_DCB=y
+    CONFIG_IXGBE_DCB=y \
+    CONFIG_IXGBE_IPSEC=n
   FILES:=$(LINUX_DIR)/drivers/net/ethernet/intel/ixgbe/ixgbe.ko
   AUTOLOAD:=$(call AutoLoad,35,ixgbe)
 endef
