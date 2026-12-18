@@ -1,0 +1,162 @@
+diff --git a/crates/honk-core/src/dns/forwarder.rs b/crates/honk-core/src/dns/forwarder.rs
+index 972147f..949550f 100644
+--- a/crates/honk-core/src/dns/forwarder.rs
++++ b/crates/honk-core/src/dns/forwarder.rs
+@@ -111,6 +111,8 @@ pub(crate) struct ResolveOptions {
+     /// which may requery through a proxy whose own dial would need this very
+     /// lookup, and family preference, which its caller applies itself.
+     pub(crate) node_host: bool,
++    /// Keep both address families available for explicitly family-scoped probes.
++    pub(crate) retain_probe_families: bool,
+ }
+ 
+ impl ResolveOptions {
+@@ -123,6 +125,7 @@ impl ResolveOptions {
+             },
+             forced_upstream: self.forced_upstream.clone(),
+             node_host: self.node_host,
++            retain_probe_families: self.retain_probe_families,
+         }
+     }
+ }
+@@ -662,7 +665,7 @@ mod strategy {
+             let preferred = match (&self.strategy, qtype) {
+                 // A node host lookup orders both families itself; its uncached
+                 // sibling probe would be an extra exchange that could empty one.
+-                _ if options.node_host => return Ok(response),
++                _ if options.node_host || options.retain_probe_families => return Ok(response),
+                 (DnsStrategy::PreferIpv4, 28) => 1u16,
+                 (DnsStrategy::PreferIpv6, 1) => 28u16,
+                 _ => return Ok(response),
+diff --git a/crates/honk-core/src/dns/forwarder/exchange.rs b/crates/honk-core/src/dns/forwarder/exchange.rs
+index adbf29c..f9577f1 100644
+--- a/crates/honk-core/src/dns/forwarder/exchange.rs
++++ b/crates/honk-core/src/dns/forwarder/exchange.rs
+@@ -214,6 +214,7 @@ impl DnsForwarder {
+             cache: CacheAccess::Refresh,
+             forced_upstream: options.forced_upstream.clone(),
+             node_host: options.node_host,
++            retain_probe_families: options.retain_probe_families,
+         };
+         let spawned = self.refresh_tasks.spawn(async move {
+             let result = crate::dns::engine::pipeline::resolve_with_owner(
+diff --git a/crates/honk-core/src/dns/forwarder/tests/family_and_negative.rs b/crates/honk-core/src/dns/forwarder/tests/family_and_negative.rs
+index 9c2a908..4a56e66 100644
+--- a/crates/honk-core/src/dns/forwarder/tests/family_and_negative.rs
++++ b/crates/honk-core/src/dns/forwarder/tests/family_and_negative.rs
+@@ -272,6 +272,27 @@ async fn test_prefer_ipv6_suppresses_a_when_aaaa_exists() {
+     );
+ }
+ 
++#[cfg(feature = "native-api")]
++#[tokio::test]
++async fn pinned_probe_can_resolve_ipv4_with_ipv6_preferred() {
++    let mock = qtype_mock(
++        make_a_response([10, 0, 0, 1], 300),
++        make_aaaa_response(TEST_V6, 300),
++    );
++    let forwarder = Arc::new(
++        DnsForwarder::new(mock, test_cache(), test_router()).with_strategy(DnsStrategy::PreferIpv6),
++    );
++    let service = crate::dns::DnsService::with_forwarder(forwarder.clone());
++    let resolver = service.pin_name_resolution(None).unwrap();
++
++    let addresses = resolver.resolve_node_server("example.com").await.unwrap();
++    assert!(addresses.iter().any(std::net::IpAddr::is_ipv4));
++    assert!(addresses.iter().any(std::net::IpAddr::is_ipv6));
++
++    let response = forwarder.resolve(&make_a_query()).await.unwrap();
++    assert_eq!(answer_count(&response), 0);
++}
++
+ #[tokio::test]
+ async fn preferred_family_packet_rejection_is_terminal_but_offline_falls_back() {
+     use honk_outbound::proxy::{PacketRejection, packet_rejection};
+diff --git a/crates/honk-core/src/dns/service/name_resolution.rs b/crates/honk-core/src/dns/service/name_resolution.rs
+index e128eac..af3f99d 100644
+--- a/crates/honk-core/src/dns/service/name_resolution.rs
++++ b/crates/honk-core/src/dns/service/name_resolution.rs
+@@ -111,7 +111,21 @@ impl PinnedNameResolver {
+         Ok(addresses)
+     }
+ 
+-    async fn resolve_unclaimed(&self, domain: &str) -> anyhow::Result<Vec<IpAddr>> {
++    async fn resolve_unclaimed(
++        &self,
++        domain: &str,
++        retain_probe_families: bool,
++    ) -> anyhow::Result<Vec<IpAddr>> {
++        let options = if retain_probe_families {
++            // Do not coalesce with requests that suppress a non-preferred answer.
++            ResolveOptions {
++                cache: CacheAccess::Bypass,
++                retain_probe_families: true,
++                ..Default::default()
++            }
++        } else {
++            ResolveOptions::default()
++        };
+         let mut responses = FamilyResponses {
+             ipv4_eligible: self.forwarder.strategy != DnsStrategy::Ipv6Only,
+             ipv6_eligible: self.forwarder.strategy != DnsStrategy::Ipv4Only,
+@@ -119,10 +133,10 @@ impl PinnedNameResolver {
+             ipv6: None,
+         };
+         if responses.ipv4_eligible {
+-            responses.ipv4 = Some(self.resolve_family(domain, 1).await);
++            responses.ipv4 = Some(self.resolve_family(domain, 1, &options).await);
+         }
+         if responses.ipv6_eligible {
+-            responses.ipv6 = Some(self.resolve_family(domain, 28).await);
++            responses.ipv6 = Some(self.resolve_family(domain, 28, &options).await);
+         }
+         let responses = responses.fail_on_packet_rejection()?;
+         let answered = responses
+@@ -195,7 +209,7 @@ impl PinnedNameResolver {
+                 Some(upstream) => {
+                     resolve_claimed(&self.service, &self.forwarder, domain, upstream).await
+                 }
+-                None => self.resolve_unclaimed(domain).await,
++                None => self.resolve_unclaimed(domain, !alias_first).await,
+             }
+         });
+         let resolve = std::pin::pin!(operation.run(lookup));
+@@ -221,13 +235,17 @@ impl PinnedNameResolver {
+         &self,
+         domain: &str,
+         qtype: u16,
++        options: &ResolveOptions,
+     ) -> anyhow::Result<crate::dns::outcome::DnsOutcome> {
+         let query = build_dns_query(domain, qtype);
+         self.forwarder
+-            .resolve_outcome_with_context_and_profile(
++            .resolve_inner(
+                 &query,
+                 DnsRequestMeta::EMPTY,
+                 IngressProfile::Api,
++                options,
++                ResolveMode::Strict,
++                None,
+             )
+             .await
+             .map_err(Into::into)
+@@ -546,6 +564,7 @@ async fn resolve_claimed(
+         cache: CacheAccess::Bypass,
+         forced_upstream: Some(UpstreamTag::new(upstream)?),
+         node_host: true,
++        retain_probe_families: false,
+     };
+     let mut responses = exchange_families(service, forwarder, domain, None, &options)
+         .await
+diff --git a/crates/honk-core/src/native_api/dns.rs b/crates/honk-core/src/native_api/dns.rs
+index f780dcb..5903a8a 100644
+--- a/crates/honk-core/src/native_api/dns.rs
++++ b/crates/honk-core/src/native_api/dns.rs
+@@ -215,6 +215,7 @@ pub(super) async fn query(
+             .transpose()
+             .map_err(|_| invalid())?,
+         node_host: false,
++        retain_probe_families: false,
+     };
+     state.require_running().map_err(|_| unavailable(id))?;
+     state.observation.dns.rate.admit(id)?;
