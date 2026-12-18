@@ -1,29 +1,29 @@
 diff --git a/crates/honk-core/src/control/reload/transaction.rs b/crates/honk-core/src/control/reload/transaction.rs
-index 1c7370d..5556f54 100644
+index d3003c5..ae55df6 100644
 --- a/crates/honk-core/src/control/reload/transaction.rs
 +++ b/crates/honk-core/src/control/reload/transaction.rs
-@@ -808,6 +808,7 @@ impl ControlPlane {
-                 // A node can retain its runtime while leaving all health-checked groups.
-                 // Publish its idle/probe state and registration under the same fence as
-                 // the runtime swap so newly registered idle nodes are suspended at once.
-+                // This also rotates the probe epoch before the new catalog is exposed.
-                 let probe_wake = publish_group_probe_state(
-                     &self.alive_set,
-                     &new_group_manager,
-@@ -895,7 +896,6 @@ impl ControlPlane {
-                     active_diagnostics.buckets.apply(diagnostic_update);
-                     #[cfg(feature = "native-api")]
-                     if let Some(native) = &self.native {
--                        self.alive_set.invalidate_group_health_observations();
-                         if replaces_sources && let Some(owner) = &self.native_owner {
-                             owner.activate(&config_guard);
-                         }
+@@ -457,6 +457,7 @@ impl ControlPlane {
+                 backend.as_mut(),
+                 &composition,
+                 |reused| {
++                    // Rotate the probe epoch before the new catalog is exposed.
+                     let wake = publish_group_probe_state(
+                         &self.alive_set,
+                         &next.group_manager,
+@@ -1063,7 +1064,6 @@ impl<'a> Fenced<'a> {
+         }
+         plane.publish_reload_sources(p.sources, p.replaces_sources, generation);
+         if let Some(native) = &plane.native {
+-            plane.alive_set.invalidate_group_health_observations();
+             if p.replaces_sources
+                 && let Some(owner) = &plane.native_owner
+             {
 diff --git a/crates/honk-core/src/control/reload_tests.rs b/crates/honk-core/src/control/reload_tests.rs
-index c5b476d..4456926 100644
+index d54976d..aa889c8 100644
 --- a/crates/honk-core/src/control/reload_tests.rs
 +++ b/crates/honk-core/src/control/reload_tests.rs
-@@ -1447,6 +1447,42 @@ async fn accepted_sources_follow_noop_rejection_and_derived_updates() {
-     assert!(native.configuration.snapshot().is_none());
+@@ -1015,6 +1015,37 @@ fn bulk_health_resync_preserves_retained_and_unregistered_direct_history() {
+     );
  }
  
 +#[cfg(feature = "native-api")]
@@ -32,18 +32,13 @@ index c5b476d..4456926 100644
 +    use honk_outbound::alive::{HealthMeasurement, HealthObservation};
 +
 +    let mut cp = test_cp().await;
-+    let mut config = cp.config.read().await.as_ref().clone();
-+    let native = Arc::new(crate::native_api::observation::NativeObservation::new(
-+        &config,
-+    ));
-+    cp.native = Some(Arc::clone(&native.core));
-+    cp.native_owner = Some(Arc::clone(&native) as _);
++    let native = crate::native_api::observation::NativeObservation::attach(&mut cp).await;
 +    native.attach_for_test();
 +    cp.alive_set.enable_health_history();
-+
 +    let direct = honk_config::config::DIRECT_NODE_ID;
 +    let old = cp.alive_set.probe_ticket(direct);
-+    config.groups.push(honk_config::group::Group {
++    let mut config = cp.published.load().config.as_ref().clone();
++    config.groups.push(Group {
 +        name: "observed".into(),
 +        ..Default::default()
 +    });
@@ -62,6 +57,6 @@ index c5b476d..4456926 100644
 +    assert_eq!(cp.alive_set.health_observations(direct), [sample]);
 +}
 +
- #[cfg(feature = "native-api")]
- #[tokio::test]
- async fn first_subscription_publication_invalidates_source_revision() {
+ #[test]
+ fn nested_final_keeps_datapath_group_alive_without_reviving_dead_members() {
+     let mut config = nested_final_config();

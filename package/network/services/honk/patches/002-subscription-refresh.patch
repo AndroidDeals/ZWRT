@@ -1,6 +1,8 @@
+diff --git a/crates/honk-core/src/native_api/providers.rs b/crates/honk-core/src/native_api/providers.rs
+index 73e39a0..6a2a014 100644
 --- a/crates/honk-core/src/native_api/providers.rs
 +++ b/crates/honk-core/src/native_api/providers.rs
-@@ -572,12 +572,17 @@
+@@ -643,12 +643,17 @@ impl RefreshReport for RefreshOperation {
                  }
              }
              Err(code) => {
@@ -19,9 +21,11 @@
                  );
              }
          }
+diff --git a/crates/honk-core/src/native_api/providers/tests.rs b/crates/honk-core/src/native_api/providers/tests.rs
+index 91a00d6..539449c 100644
 --- a/crates/honk-core/src/native_api/providers/tests.rs
 +++ b/crates/honk-core/src/native_api/providers/tests.rs
-@@ -230,7 +230,9 @@
+@@ -282,7 +282,9 @@ async fn failed_fetch_and_failed_merge_preserve_previously_accepted_nodes() {
          .await
          .unwrap();
      respond(origin.next().await, "not a subscription").await;
@@ -32,14 +36,10 @@
      let after_fetch = fixture
          .get(&format!("/api/v1/providers/{}", subscription.id))
          .await;
-@@ -270,6 +272,45 @@
-         provider["last_error"]["details"],
-         json!({"diagnostic_code": "duplicate-node-id"})
-     );
-+    fixture.stop().await;
-+    origin.stop().await;
-+}
-+
+@@ -327,6 +329,45 @@ async fn failed_fetch_and_failed_merge_preserve_previously_accepted_nodes() {
+     origin.stop().await;
+ }
+ 
 +#[tokio::test]
 +async fn periodic_http_failure_keeps_nodes_and_recovers_without_manual_refresh() {
 +    let mut origin = Origin::new().await;
@@ -75,13 +75,19 @@
 +    })
 +    .await
 +    .unwrap();
-     fixture.stop().await;
-     origin.stop().await;
- }
++    fixture.stop().await;
++    origin.stop().await;
++}
++
+ #[tokio::test]
+ async fn cache_load_is_stale_until_ack_and_startup_or_periodic_fetch_shares_api_gate() {
+     let mut origin = Origin::new().await;
+diff --git a/crates/honk-core/src/subscription/supervisor.rs b/crates/honk-core/src/subscription/supervisor.rs
+index f317c34..62a7147 100644
 --- a/crates/honk-core/src/subscription/supervisor.rs
 +++ b/crates/honk-core/src/subscription/supervisor.rs
-@@ -501,10 +501,15 @@
-         let _ = load;
+@@ -541,10 +541,13 @@ impl SupervisorState {
+         let report = flight.operation.map(|operation| (operation, load.clone()));
          drop(observations);
          if current {
 -            self.providers
@@ -92,22 +98,20 @@
 +            let now = Instant::now();
 +            provider.finished(now, result.as_ref().err().copied());
 +            // An accepted manual refresh replaces the next scheduled download.
-+            // Keep periodic cadence and failed-fetch backoff otherwise.
-+            #[cfg(feature = "native-api")]
 +            if report.is_some() && result.as_ref().is_ok_and(|reply| reply.outcome.accepted()) {
 +                provider.reset_deadline(now);
 +            }
          }
-         #[cfg(feature = "native-api")]
          if let Some((operation, load)) = report {
+             operation.finish(&flight.authorized.subscription, load, result);
+diff --git a/crates/honk-core/src/subscription/supervisor/tests.rs b/crates/honk-core/src/subscription/supervisor/tests.rs
+index e367137..7421d8d 100644
 --- a/crates/honk-core/src/subscription/supervisor/tests.rs
 +++ b/crates/honk-core/src/subscription/supervisor/tests.rs
-@@ -31,6 +31,63 @@
-         provider.schedule,
-         ProviderSchedule::RefreshEligible(None)
+@@ -33,6 +33,64 @@ fn an_interval_past_the_clock_range_is_never_due() {
      ));
-+}
-+
+ }
+ 
 +#[cfg(feature = "native-api")]
 +#[test]
 +fn manual_success_supersedes_imminent_periodic_refresh() {
@@ -145,6 +149,7 @@
 +        Box::new(RefreshOperation {
 +            display_name: sub.subscription.name.clone(),
 +            display_url: sub.subscription.url.clone(),
++            display_user_agent: None,
 +            display_download: None,
 +            reservation,
 +            operations,
@@ -163,6 +168,8 @@
 +        }),
 +    );
 +    assert!(next_deadline(&state.providers[&id]).unwrap() >= accepted + Duration::from_secs(3600));
- }
- 
++}
++
  #[test]
+ fn rejected_publication_ends_pending_fetch_backoff() {
+     let mut subscription = authorized(uuid::Uuid::new_v4(), 1, "http://provider".into());

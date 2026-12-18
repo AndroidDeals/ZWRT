@@ -10,8 +10,13 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 stable=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)
 nightly=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' crates/honk-ebpf/rust-toolchain.toml)
 target=aarch64-unknown-linux-musl
-rustup toolchain install "$stable" --profile minimal --target "$target"
-rustup toolchain install "$nightly" --profile minimal --component rust-src,llvm-tools
+if ! rustup target list --toolchain "$stable" --installed | grep -Fx "$target" >/dev/null; then
+    rustup toolchain install "$stable" --profile minimal --target "$target"
+fi
+if ! components=$(rustup component list --toolchain "$nightly" --installed) ||
+    ! grep -qx rust-src <<< "$components" || ! grep -q '^llvm-tools-' <<< "$components"; then
+    rustup toolchain install "$nightly" --profile minimal --component rust-src,llvm-tools
+fi
 
 source .github/ci/pins.env
 host_arch=$(uname -m)
@@ -52,7 +57,7 @@ sysroot=$(rustc +"$stable" --print sysroot)
 # Use the target's unwind archive without affecting host build-script linking.
 unwind_dir="$sysroot/lib/rustlib/$target/lib/self-contained"
 export CARGO_PROFILE_RELEASE_MUSL_LTO=false CARGO_PROFILE_RELEASE_MUSL_CODEGEN_UNITS=8
-export GITHUB_REF=refs/tags/75ce112-zwrt-r4
+export GITHUB_REF="refs/tags/${HONK_BUILD_VERSION}"
 export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")"
 
 cargo +"$stable" rustc --locked -p honk-core --bin honk-core --profile release-musl \
