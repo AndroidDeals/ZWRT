@@ -3,11 +3,13 @@ dns {
     use_host: true
     max_cache_size: 8192
     upstream {
+        node_doh: 'https://dns.alidns.com/dns-query' -> direct
         local: 'udp://127.0.0.1:53' -> direct
         remote: 'https://dns.google/dns-query' -> Proxy
     }
     routing {
         request {
+            subtag('自用') -> node_doh
             qname(suffix: lan, local, home.arpa, in-addr.arpa, ip6.arpa) -> local
             qname(suffix: windowsupdate.com, update.microsoft.com, download.windowsupdate.com, delivery.mp.microsoft.com, dl.delivery.mp.microsoft.com, www.msftconnecttest.com, dns.msftncsi.com) -> local
             qname(geosite: category-ai-!cn, suffix: openai.com, chatgpt.com, anthropic.com, claude.ai, perplexity.ai, copilot.microsoft.com, gemini.google.com, aistudio.google.com, ai.google.dev) -> remote

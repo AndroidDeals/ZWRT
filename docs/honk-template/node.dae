@@ -1,13 +1,15 @@
 subscription {
     '自用': 'https://subscription.example.invalid/replace-me' {
         route: direct
+        interval: 12h
     }
 }
 
 group {
     Proxy {
         filter: subtag('自用')
-        policy: score
+        policy: select
+        interrupt_connections: true
     }
     HK {
         filter: subtag('自用') && name(keyword: '🇭🇰')
@@ -41,41 +43,48 @@ group {
         policy: select
         default: 'JP'
         final: Proxy
+        interrupt_connections: true
     }
     Telegram {
         filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
         policy: select
         default: 'HK'
         final: Proxy
+        interrupt_connections: true
     }
     YouTube {
         filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
         policy: select
         default: 'HK'
         final: Proxy
+        interrupt_connections: true
     }
     Netflix {
         filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
         policy: select
         default: 'HK'
         final: Proxy
+        interrupt_connections: true
     }
     GitHub {
         filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
         policy: select
         default: 'Proxy'
         final: Proxy
+        interrupt_connections: true
     }
     Microsoft {
         filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
         policy: select
         default: 'Proxy'
         final: Proxy
+        interrupt_connections: true
     }
     CloudflareCDN {
         filter: group('Proxy', 'HK', 'JP', 'DE', 'US', 'SG')
         policy: select
         default: 'Proxy'
         final: Proxy
+        interrupt_connections: true
     }
 }
