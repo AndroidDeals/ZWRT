@@ -56,12 +56,20 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS='-C target-feature=+crt
 sysroot=$(rustc +"$stable" --print sysroot)
 # Use the target's unwind archive without affecting host build-script linking.
 unwind_dir="$sysroot/lib/rustlib/$target/lib/self-contained"
-export CARGO_PROFILE_RELEASE_MUSL_LTO=false CARGO_PROFILE_RELEASE_MUSL_CODEGEN_UNITS=8
 export GITHUB_REF="refs/tags/${HONK_BUILD_VERSION}"
 export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")"
 
+# Keep the full Honk feature set while overriding upstream's speed-oriented
+# package settings for the router image. Leave the eBPF build profile alone.
+size_config=()
+for crate in honk-netstack honk-io honk-xsk honk-datapath quiche honk-matcher honk-dns honk-core; do
+    size_config+=(--config "profile.release-musl.package.$crate.opt-level=\"s\"")
+done
 cargo +"$stable" rustc --locked -p honk-core --bin honk-core --profile release-musl \
-    --features ebpf,native-ui --target "$target" -- -L "native=$unwind_dir"
+    --features ebpf,native-ui --target "$target" \
+    --config 'profile.release-musl.lto="thin"' \
+    --config 'profile.release-musl.codegen-units=8' \
+    "${size_config[@]}" -- -L "native=$unwind_dir"
 binary="target/$target/release-musl/honk-core"
 readelf -l -d "$binary" > "$tools/honk-elf"
 if grep -Eq 'INTERP|\(NEEDED\)' "$tools/honk-elf"; then
