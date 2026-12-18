@@ -1,33 +1,45 @@
 #!/bin/sh
 
-REAL_CFG=$1
+check_only=0
+if [ "$1" = "--check" ]; then
+	check_only=1
+	shift
+fi
 
-[ -n "$REAL_CFG" ] || REAL_CFG=/etc/board.json
+REAL_CFG="${1:-/etc/board.json}"
+
+# Targets can require board data that a syntax check alone cannot verify.
+[ ! -r /lib/functions/board_detect.sh ] || . /lib/functions/board_detect.sh
 
 is_valid_board_json() {
 	[ -s "$1" ] || return 1
 	if [ -x /usr/bin/jsonfilter ]; then
-		/usr/bin/jsonfilter -i "$1" -e '@' >/dev/null 2>&1 || return 1
+		/usr/bin/jsonfilter -q -i "$1" -e '@' >/dev/null || return 1
+	fi
+	if type validate_board_json >/dev/null 2>&1; then
+		validate_board_json "$1" || return 1
 	fi
 	return 0
 }
 
-if [ -d "/etc/board.d/" ] && ! is_valid_board_json "$REAL_CFG"; then
-	# Use temp file in target directory to ensure atomic rename on power-cut,
-	# CFG is used by the sourced scripts to read/write the file.
-	CFG="$(dirname "$REAL_CFG")/.$(basename "$REAL_CFG").tmp"
-	rm -f "$CFG" || exit
-	for a in $(ls /etc/board.d/*); do
-		[ -s "$a" ] || continue
-		(. "$a")
-	done
-fi
+is_valid_board_json "$REAL_CFG" && exit 0
+[ "$check_only" = 0 ] && [ -d /etc/board.d ] || exit 1
 
-if [ -s "$CFG" ]; then
-	fsync "$CFG" 2>/dev/null || sync
-	mv "$CFG" "$REAL_CFG" || exit
-	fsync "$(dirname "$REAL_CFG")" 2>/dev/null || true
-else
-	rm -f "$CFG"
+# Keep each generation attempt separate, and rename on the same filesystem.
+# CFG is used by the sourced scripts to read/write the candidate.
+dir="$(dirname "$REAL_CFG")"
+CFG="$(mktemp "$dir/.$(basename "$REAL_CFG").XXXXXX")" || exit 1
+trap 'rm -f "$CFG"' EXIT
+for a in /etc/board.d/*; do
+	[ -s "$a" ] || continue
+	(. "$a")
+done
+
+is_valid_board_json "$CFG" || {
+	echo "board_detect: generated board data is invalid for $REAL_CFG" >&2
 	exit 1
-fi
+}
+chmod 0644 "$CFG" || exit 1
+fsync "$CFG" 2>/dev/null || sync
+mv -f "$CFG" "$REAL_CFG" || exit 1
+fsync "$dir" 2>/dev/null || true

@@ -794,7 +794,7 @@ ucidef_set_interface_netdev_range() {
 
 board_config_update() {
 	json_init
-	[ -f ${CFG} ] && json_load "$(cat ${CFG})"
+	[ -s "$CFG" ] && json_load "$(cat "$CFG")"
 
 	# auto-initialize model id and name if applicable
 	if ! json_is_a model object; then
