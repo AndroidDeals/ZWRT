@@ -76,14 +76,18 @@
  static bool zx279133_idm_rx_try_tun(struct zx279133_eth *eth,
  				    const struct zx279133_tun_ctx *ctx,
  				    bool secondary, unsigned int queue,
-@@ -698,8 +724,16 @@
+@@ -983,12 +983,19 @@
  	bool is_v6, csum_valid = false, route_hit = false;
  	bool has_tun_hint = !!(meta3 & ZX279133_PPU_META3_TUN_HINT);
  
--	if (likely(!(meta3 & hint_mask)) || unlikely(!ctx->dev_count))
 +	eth->tun_diag.in++;
 +
-+	if (likely(!(meta3 & hint_mask))) {
+ 	if (unlikely(queue >= ZX279133_IDM_CPU_RX_QUEUES || len < ETH_HLEN))
+ 		return false;
+ 	if (likely(!(meta3 & hint_mask) &&
+-		   !(wifi_vport && trap_type == ZX279133_PPU_TRAP_WIFI_RX)) ||
+-	    unlikely(!ctx->dev_count))
++		   !(wifi_vport && trap_type == ZX279133_PPU_TRAP_WIFI_RX))) {
 +		eth->tun_diag.nohint++;
  		return false;
 +	}
@@ -92,12 +96,12 @@
 +		return false;
 +	}
  
- 	if (eth->multi_port_mode) {
- 		u8 source_port = (word1 >> 16) & 0x3f;
-@@ -709,6 +743,8 @@
- 		    (source_port == ZX279133_ZX201_UNI_PORT ||
- 		     source_port == ZX279133_ZX201_RJ45_RX_PORT))
- 			source_port = eth->primary_hw_port;
+ 	if (wifi_vport) {
+ 		u16 eth_proto;
+@@ -1021,6 +1028,8 @@
+ 			 rcu_access_pointer(eth->companion_lan_ndev) &&
+ 			 source_port == eth->primary_hw_port)
+ 			return false;
 +		zx279133_idm_rx_tun_diag(eth, queue, word1, source_port, desc,
 +					 data, len);
  		if ((source_port == 0) || source_port >= 32 ||
