@@ -34,6 +34,24 @@ endef
 
 $(eval $(call KernelPackage,zte-npu))
 
+define KernelPackage/zte-zx279201
+  SUBMENU:=Network Devices
+  TITLE:=ZTE ZX279201 companion switch management interface
+  DEPENDS:=@TARGET_zte @GPIO_SUPPORT
+  KCONFIG:=CONFIG_SPI_ZX279133_SSP=m CONFIG_MFD_ZX279201=m
+  FILES:= \
+	$(LINUX_DIR)/drivers/spi/spi-zx279133-ssp.ko \
+	$(LINUX_DIR)/drivers/mfd/zx279201.ko
+  AUTOLOAD:=$(call AutoLoad,29,spi-zx279133-ssp zx279201,1)
+endef
+
+define KernelPackage/zte-zx279201/description
+ ZTE ZX279133 SSP PIO controller and SPI management driver for the
+ ZX279201 2.5G Ethernet companion switch.
+endef
+
+$(eval $(call KernelPackage,zte-zx279201))
+
 define KernelPackage/leds-zx279133-sr
   SUBMENU:=$(LEDS_MENU)
   TITLE:=ZTE ZX279133 front-panel shift-register LEDs
@@ -49,6 +67,21 @@ define KernelPackage/leds-zx279133-sr/description
 endef
 
 $(eval $(call KernelPackage,leds-zx279133-sr))
+
+define KernelPackage/leds-zx279133-ledboard
+  SUBMENU:=$(LEDS_MENU)
+  TITLE:=ZTE ZX279133 SR7420 front-panel RGB LED MCU
+  DEPENDS:=@TARGET_zte +kmod-i2c-core
+  KCONFIG:=CONFIG_LEDS_ZX279133_LEDBOARD=m
+  FILES:=$(LINUX_DIR)/drivers/leds/leds-zx279133-ledboard.ko
+  AUTOLOAD:=$(call AutoLoad,45,leds-zx279133-ledboard,1)
+endef
+
+define KernelPackage/leds-zx279133-ledboard/description
+ I2C front-panel RGB LED MCU driver for the ZTE ZXSLC SR7420.
+endef
+
+$(eval $(call KernelPackage,leds-zx279133-ledboard))
 
 define KernelPackage/zte-fnoffload
   SUBMENU:=Network Devices
@@ -91,21 +124,50 @@ endef
 
 $(eval $(call KernelPackage,zte-rtl8372n))
 
+define KernelPackage/zte-direct-ge
+  SUBMENU:=Network Devices
+  TITLE:=ZTE ZX279133 direct SMAC Gigabit Ethernet port netdevs
+  DEPENDS:=@TARGET_zte +kmod-zte-npu
+  KCONFIG:=CONFIG_ZTE_ZX279133_DIRECT_GE=m
+  FILES:=$(LINUX_DIR)/drivers/net/ethernet/zte/zx279133-ge.ko
+  AUTOLOAD:=$(call AutoLoad,31,zx279133-ge,1)
+endef
+
+define KernelPackage/zte-direct-ge/description
+ Physical Gigabit Ethernet RJ45 netdev driver (lan1..lan4) for ZX279133 boards
+ connecting internal SMAC0..3 controllers directly through the shared NPPT
+ datapath (e.g. STAR SG350H and homologous ONUs/routers).
+endef
+
+$(eval $(call KernelPackage,zte-direct-ge))
+
+define KernelPackage/zte-npu-pon
+  SUBMENU:=Network Devices
+  TITLE:=ZTE ZX279133 XG-PON/XGS-PON/GPON/EPON native optical interface
+  DEPENDS:=@TARGET_zte +kmod-zte-npu
+  KCONFIG:=CONFIG_ZTE_ZX279133_PON=m
+  FILES:=$(LINUX_DIR)/drivers/net/ethernet/zte/npu-pon.ko
+  AUTOLOAD:=$(call AutoLoad,32,npu-pon)
+endef
+
+define KernelPackage/zte-npu-pon/description
+ Native ZTE ZX279133 optical PON driver providing the pon network interface,
+ GIC_SPI 6 interrupt-driven PLOAM/PON_LP engine, and /dev/zte-pon character
+ device UAPI for OMCI and atomic T-CONT/GEM/VLAN datapath provisioning.
+endef
+
+$(eval $(call KernelPackage,zte-npu-pon))
+
 define KernelPackage/npu-tun
   SUBMENU:=$(NETWORK_SUPPORT_MENU)
-  TITLE:=NPU-accelerated universal TUN/TAP direct-injection driver
-  DEPENDS:=@TARGET_zte +kmod-zte-npu
-  PROVIDES:=kmod-tun
-  KCONFIG:=CONFIG_TUN
-  FILES:=$(LINUX_DIR)/drivers/net/tun.ko
-  AUTOLOAD:=$(call AutoLoad,30,tun)
+  TITLE:=NPU-accelerated TUN/TAP metapackage
+  DEPENDS:=@TARGET_zte +kmod-tun +kmod-zte-npu
 endef
 
 define KernelPackage/npu-tun/description
- NPU-accelerated drop-in replacement for kmod-tun providing zero-sk_buff
- 64-frame batched XDP direct-injection (ndo_xdp_xmit), hardware L4 checksum
- offload propagation, and automatic multi-TUN discovery for Mihomo, EasyTier,
- Tailscale, Sing-box, OpenVPN, and standard /dev/net/tun applications.
+ Compatibility metapackage pulling in kmod-tun (carrying the ZTE NPU
+ ndo_xdp_xmit batched direct-injection fastpath) together with kmod-zte-npu
+ for Mihomo, EasyTier, Tailscale, Sing-box, OpenVPN, and /dev/net/tun apps.
 endef
 
 $(eval $(call KernelPackage,npu-tun))

@@ -1,7 +1,39 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# SR1010 Max: kernel slot flashed by zte-fwslot, rootfs and overlay in UBI.
+#
+# ZTE ZX279133 / ZX279132 unified sysupgrade:
+#   - SR1010 (zte,zx279133-sr1010): vendor-format package flashed to the
+#     inactive slot via zte-fwslot, shared overlay in Plugin/.owrt.
+#   - SR7420 (zte,zx279133-sr7420): vendor-format package (the same file the
+#     vendor `fw_flashing` installs) written to the *running* 80 MiB slot via
+#     `zte-fwslot flash-current`.  The 512-byte version header lives at the
+#     fixed offset slot+0x43E0000; zte-fwslot erases it first, writes the
+#     encrypted body, then rewrites the header, so an interrupted upgrade
+#     boots the other slot.  Falling back to `-s 1` keeps sysupgrade usable
+#     when the running slot cannot be reported.
+#   - SR1010 Max (zte,zx279133-sr1010-max): 16 MiB SR1010 kernel slot
+#     (`kernel` @ 0x600000 via `zte-fwslot flash-single`) + 106 MiB shared
+#     dynamic UBI (`ubi` @ 0x1600000 via `nand_do_upgrade` with CI_KERNPART=none).
+#   - Standard OpenWrt NAND/UBI boards (e.g. ZTE ZXHN F7005MV3 / G7615AV5 with raw
+#     `kernel` MTD + shared `ubi` dynamic `rootfs` & `rootfs_data` volumes):
+#     upstream sysupgrade-tar via /lib/upgrade/nand.sh (`nand_do_upgrade`).
+#   - ZTE G100S/G100P-17N3 512M (zte,g100s-17n3): same raw `kernel` + shared
+#     `ubi`, but only sysupgrade-tar images are accepted, the layout is
+#     checked, UBI is written first and the kernel last with a read-back
+#     check, and a half-written flash is never rebooted.
+#   - Dual-UBI Syzygy boards (e.g. ZX279132 ZTE ZXHN G7615 `prod-single-104`
+#     with `kernel` MTD + single-volume `rootfs` UBI + dedicated `rootfs_data`
+#     UBI): atomic pre-verified `kernel` FIT + `rootfs` UBI (`UBI#` or `hsqs`)
+#     flash + `rootfs_data` overlay reset.
+#   - ZTE XGPON/10G-EPON ONUs using stock `zxboot` `kernel1` slot (STAR SG350H
+#     and homologous models):
+#       * Shared-UBI layout (`sysupgrade-tar`): 0x99999999 pure-FIT `kernel`
+#         (`rootfs_size=0`) flashed to `kernel1` + dynamic `ubi0:rootfs` &
+#         `ubi0:rootfs_data` volumes on concatenated `ubi` via `nand_do_upgrade`.
+#       * Legacy / transit vendor layout: 0x99999999 FIT+SquashFS package
+#         (`rootfs_size>0`, e.g. `initramfs-factory.bin` or Slot A rollback)
+#         flashed to `kernel1` with automatic `ubi0:rootfs` cleanup.
 
-RAMFS_COPY_BIN='zte-fwslot nandwrite flash_erase ubiattach ubidetach ubiformat ubimkvol ubirmvol ubiupdatevol ubiblock'
+RAMFS_COPY_BIN='zte-fwslot nandwrite nanddump flash_erase sha256sum head ubiattach ubidetach ubiformat ubimkvol ubirmvol ubirsvol ubiupdatevol ubiblock'
 
 zte_board_name() {
 	local name

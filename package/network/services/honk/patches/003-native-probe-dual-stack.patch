@@ -26,7 +26,7 @@ index 3e28d13..e630efa 100644
  async fn strategies_issue_exact_eligible_branches_and_preserve_prefer_semantics() {
      for (strategy, expected, expected_lengths) in [
 diff --git a/crates/honk-core/src/dns/service/diagnostic.rs b/crates/honk-core/src/dns/service/diagnostic.rs
-index 765dce2..de21058 100644
+index a7af78e..fe95b08 100644
 --- a/crates/honk-core/src/dns/service/diagnostic.rs
 +++ b/crates/honk-core/src/dns/service/diagnostic.rs
 @@ -39,7 +39,7 @@ impl PinnedNameResolver {
@@ -38,7 +38,7 @@ index 765dce2..de21058 100644
          let mut responses = FamilyResponses {
              ipv4: None,
              ipv6: None,
-@@ -58,9 +58,14 @@ impl PinnedNameResolver {
+@@ -59,9 +59,14 @@ impl PinnedNameResolver {
              .any(Result::is_ok);
          let mut addresses = Vec::new();
          for outcome in responses.ipv4.into_iter().chain(responses.ipv6).flatten() {
@@ -56,7 +56,7 @@ index 765dce2..de21058 100644
          }
          if !answered {
              return match self.resources.node_host_alias(domain)? {
-@@ -72,6 +77,11 @@ impl PinnedNameResolver {
+@@ -73,6 +78,11 @@ impl PinnedNameResolver {
                  ),
              };
          }
@@ -68,9 +68,9 @@ index 765dce2..de21058 100644
          Ok(addresses)
      }
  
-@@ -85,13 +95,23 @@ impl PinnedNameResolver {
+@@ -86,13 +96,23 @@ impl PinnedNameResolver {
          if let Ok(ip) = domain.parse::<IpAddr>() {
-             return Ok(vec![ip]);
+             return super::outbound_addresses(&domain, vec![ip]);
          }
 -        self.resolve_domain(&domain, alias_first).await
 +        self.resolve_domain(&domain, alias_first, false).await
@@ -93,7 +93,7 @@ index 765dce2..de21058 100644
      ) -> anyhow::Result<Vec<IpAddr>> {
          let mut operation = self.service.operation();
          let claim = || {
-@@ -110,7 +130,7 @@ impl PinnedNameResolver {
+@@ -115,7 +135,7 @@ impl PinnedNameResolver {
              }
              match destination_claim.unwrap_or_else(claim) {
                  Some(upstream) => self.resources.resolve_claimed(domain, upstream).await,
@@ -103,10 +103,10 @@ index 765dce2..de21058 100644
          });
          let resolve = std::pin::pin!(operation.run(lookup));
 diff --git a/crates/honk-core/src/native_api/probes/planning.rs b/crates/honk-core/src/native_api/probes/planning.rs
-index 5ec412b..3c23417 100644
+index 0320116..0494738 100644
 --- a/crates/honk-core/src/native_api/probes/planning.rs
 +++ b/crates/honk-core/src/native_api/probes/planning.rs
-@@ -568,7 +568,7 @@ async fn resolve_destination<'a>(
+@@ -642,7 +642,7 @@ async fn resolve_destination<'a>(
          } else {
              resolution_result(
                  host,
@@ -115,7 +115,7 @@ index 5ec412b..3c23417 100644
                  "Resolving the probe destination was refused locally",
              )?
          };
-@@ -646,7 +646,7 @@ impl PinnedNameResolver {
+@@ -720,7 +720,7 @@ impl PinnedNameResolver {
          {
              return Ok(Some(ip));
          }

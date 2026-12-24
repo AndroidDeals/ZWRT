@@ -18,6 +18,9 @@ DEFAULT_PACKAGES += \
 	kmod-zte-npu \
 	kmod-npu-tun \
 	kmod-zte-fnoffload \
+	zte-core \
+	zte-client-limits \
+	zte-wan-ports \
 	kmod-nf-flow \
 	kmod-nft-offload \
 	kmod-nft-compat \
@@ -44,6 +47,7 @@ DEFAULT_PACKAGES += \
 	luci-proto-gre \
 	ethtool \
 	kmod-inet-diag \
+	kmod-tcp-bbr \
 	kmod-ipsec \
 	kmod-ipsec4 \
 	kmod-ipsec6 \

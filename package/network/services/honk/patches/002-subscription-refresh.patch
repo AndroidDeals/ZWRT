@@ -1,42 +1,8 @@
-diff --git a/crates/honk-core/src/native_api/providers.rs b/crates/honk-core/src/native_api/providers.rs
-index 73e39a0..6a2a014 100644
---- a/crates/honk-core/src/native_api/providers.rs
-+++ b/crates/honk-core/src/native_api/providers.rs
-@@ -643,12 +643,17 @@ impl RefreshReport for RefreshOperation {
-                 }
-             }
-             Err(code) => {
-+                // Only expose the classified stage, never the URL or raw error.
-+                let details = load
-+                    .fetch
-+                    .filter(|_| code == "fetch_failed")
-+                    .map(|failure| json!({"stage": failure.stage}));
-                 self.operations.fail(
-                     id,
-                     code,
-                     error_message(code)
-                         .unwrap_or("Provider refresh did not complete successfully."),
--                    None,
-+                    details,
-                 );
-             }
-         }
 diff --git a/crates/honk-core/src/native_api/providers/tests.rs b/crates/honk-core/src/native_api/providers/tests.rs
-index 91a00d6..539449c 100644
+index a3742d8..55683db 100644
 --- a/crates/honk-core/src/native_api/providers/tests.rs
 +++ b/crates/honk-core/src/native_api/providers/tests.rs
-@@ -282,7 +282,9 @@ async fn failed_fetch_and_failed_merge_preserve_previously_accepted_nodes() {
-         .await
-         .unwrap();
-     respond(origin.next().await, "not a subscription").await;
--    assert_eq!(fixture.terminal(&accepted).await["status"], "failed");
-+    let failed = fixture.terminal(&accepted).await;
-+    assert_eq!(failed["status"], "failed");
-+    assert_eq!(failed["error"]["details"], json!({"stage": "parse_failed"}));
-     let after_fetch = fixture
-         .get(&format!("/api/v1/providers/{}", subscription.id))
-         .await;
-@@ -327,6 +329,45 @@ async fn failed_fetch_and_failed_merge_preserve_previously_accepted_nodes() {
+@@ -386,6 +388,45 @@ async fn failed_fetch_and_failed_merge_preserve_previously_accepted_nodes() {
      origin.stop().await;
  }
  
@@ -83,10 +49,10 @@ index 91a00d6..539449c 100644
  async fn cache_load_is_stale_until_ack_and_startup_or_periodic_fetch_shares_api_gate() {
      let mut origin = Origin::new().await;
 diff --git a/crates/honk-core/src/subscription/supervisor.rs b/crates/honk-core/src/subscription/supervisor.rs
-index f317c34..62a7147 100644
+index 51bb0aa..32ba168 100644
 --- a/crates/honk-core/src/subscription/supervisor.rs
 +++ b/crates/honk-core/src/subscription/supervisor.rs
-@@ -541,10 +541,13 @@ impl SupervisorState {
+@@ -645,10 +645,13 @@ impl SupervisorState {
          let report = flight.operation.map(|operation| (operation, load.clone()));
          drop(observations);
          if current {
@@ -105,10 +71,10 @@ index f317c34..62a7147 100644
          if let Some((operation, load)) = report {
              operation.finish(&flight.authorized.subscription, load, result);
 diff --git a/crates/honk-core/src/subscription/supervisor/tests.rs b/crates/honk-core/src/subscription/supervisor/tests.rs
-index e367137..7421d8d 100644
+index 9d90484..9977022 100644
 --- a/crates/honk-core/src/subscription/supervisor/tests.rs
 +++ b/crates/honk-core/src/subscription/supervisor/tests.rs
-@@ -33,6 +33,64 @@ fn an_interval_past_the_clock_range_is_never_due() {
+@@ -35,6 +35,64 @@ fn an_interval_past_the_clock_range_is_never_due() {
      ));
  }
  
@@ -173,3 +139,4 @@ index e367137..7421d8d 100644
  #[test]
  fn rejected_publication_ends_pending_fetch_backoff() {
      let mut subscription = authorized(uuid::Uuid::new_v4(), 1, "http://provider".into());
+

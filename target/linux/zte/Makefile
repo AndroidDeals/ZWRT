@@ -10,6 +10,10 @@ KERNEL_PATCHVER:=7.3
 
 DEVICE_TYPE:=basic
 
+# Board recipes live in image/boards/; include/scan.mk only watches
+# image/*.mk, so list them here or a new board is missed by a cached scan.
+SCAN_DEPS = image/boards/*.mk image/boards/community/*.mk
+
 define Target/Description
 	Build images for the ZTE ZXSLC SR1010 Max router.
 endef

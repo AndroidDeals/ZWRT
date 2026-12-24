@@ -1,8 +1,8 @@
 diff --git a/crates/honk-core/src/control/reload/transaction.rs b/crates/honk-core/src/control/reload/transaction.rs
-index d3003c5..ae55df6 100644
+index 7b99090..8864467 100644
 --- a/crates/honk-core/src/control/reload/transaction.rs
 +++ b/crates/honk-core/src/control/reload/transaction.rs
-@@ -457,6 +457,7 @@ impl ControlPlane {
+@@ -466,6 +466,7 @@ impl ControlPlane {
                  backend.as_mut(),
                  &composition,
                  |reused| {
@@ -10,7 +10,7 @@ index d3003c5..ae55df6 100644
                      let wake = publish_group_probe_state(
                          &self.alive_set,
                          &next.group_manager,
-@@ -1063,7 +1064,6 @@ impl<'a> Fenced<'a> {
+@@ -1078,7 +1079,6 @@ impl<'a> Fenced<'a> {
          }
          plane.publish_reload_sources(p.sources, p.replaces_sources, generation);
          if let Some(native) = &plane.native {
@@ -19,7 +19,7 @@ index d3003c5..ae55df6 100644
                  && let Some(owner) = &plane.native_owner
              {
 diff --git a/crates/honk-core/src/control/reload_tests.rs b/crates/honk-core/src/control/reload_tests.rs
-index d54976d..aa889c8 100644
+index eb4944d..f33934e 100644
 --- a/crates/honk-core/src/control/reload_tests.rs
 +++ b/crates/honk-core/src/control/reload_tests.rs
 @@ -1015,6 +1015,37 @@ fn bulk_health_resync_preserves_retained_and_unregistered_direct_history() {
