@@ -50,5 +50,5 @@ make -j"$(nproc)"
 ## 致谢与许可
 
 - 固件基于 [OpenWrt](https://openwrt.org/)、[ImmortalWrt](https://github.com/immortalwrt/immortalwrt) 和 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)。
-- 定制包集参考 [cnjn/immortalwrt](https://github.com/cnjn/immortalwrt)，并集成 [zte-mesh](https://github.com/cnjn/zte-mesh)、[Smartisan](https://github.com/AndroidDeals/luci-theme-smartisan)、[Honk](https://github.com/daeuniverse/honk) 与 [LuCI daeuniverse](https://github.com/QiuSimons/luci-app-daeuniverse)。
+- 定制包集参考 [cnjn/immortalwrt](https://github.com/cnjn/immortalwrt)，并集成 [zte-mesh](https://github.com/cnjn/zte-mesh)、[Smartisan](https://github.com/AndroidDeals/luci-theme-smartisan) 和 [ZWRT Prism](https://github.com/fxfall/ZWRT/tree/next/package/fxfall/luci-app-prism)。
 - 项目许可见 [`COPYING`](COPYING)；各第三方软件包适用各自的许可证。

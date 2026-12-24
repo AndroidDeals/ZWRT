@@ -1,0 +1,45 @@
+Subject: net: zx279133: skip TX rings without published work in RX NAPI
+
+RX NAPI polls all CPU TX rings under tx_lock even when rings have no
+hardware-owned descriptors. Avoid the completion register read in that
+case. Keep the regular reclaim paths for xmit, delayed work and drain.
+
+--- a/drivers/net/ethernet/zte/zx279133-idm.c
++++ b/drivers/net/ethernet/zte/zx279133-idm.c
+@@ -2001,6 +2001,20 @@
+ 	spin_unlock_irqrestore(&eth->wifi_rx_rls_lock[ring], flags);
+ }
+ 
++static void zx279133_idm_tx_reclaim_published_locked(struct zx279133_eth *eth)
++{
++	unsigned int queue;
++
++	lockdep_assert_held(&eth->tx_lock);
++	for (queue = 0; queue < ZX279133_CPU_TX_QUEUES; queue++) {
++		struct zx279133_tx_ring *tx = &eth->tx[queue];
++
++		/* Descriptors awaiting a doorbell cannot have completed yet. */
++		if (tx->pending > tx->notify_pending)
++			zx279133_idm_tx_reclaim_queue_locked(eth, queue);
++	}
++}
++
+ static int zx279133_idm_rx_poll_group(struct zx279133_eth *eth,
+ 				      struct napi_struct *napi,
+ 				      unsigned int group, int budget)
+@@ -2030,7 +2044,7 @@
+ 
+ 	if (unlikely(!budget)) {
+ 		spin_lock_bh(&eth->tx_lock);
+-		zx279133_idm_tx_reclaim_locked(eth);
++		zx279133_idm_tx_reclaim_published_locked(eth);
+ 		spin_unlock_bh(&eth->tx_lock);
+ 		if (!group)
+ 			zx279133_xsk_tx(eth);
+@@ -2170,5 +2184,5 @@
+ 	xdp_clear_return_frame_no_direct();
+ 
+ 	spin_lock_bh(&eth->tx_lock);
+-	zx279133_idm_tx_reclaim_locked(eth);
++	zx279133_idm_tx_reclaim_published_locked(eth);
+ 	spin_unlock_bh(&eth->tx_lock);

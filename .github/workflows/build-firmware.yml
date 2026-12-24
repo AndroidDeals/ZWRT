@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 #
-# 手动构建星云 MAX，发布前检查板级网口驱动与 Honk 所需的 BTF。
+# 手动构建星云 MAX，发布前检查板级网口驱动和固件包集。
 
 name: Build firmware
 
@@ -77,9 +77,6 @@ jobs:
           done
           sudo apt-get install -y --no-install-recommends $AVAIL
           make --version | head -1
-
-      - name: Check Rust bootstrap for Honk
-        run: rustup --version
 
       - name: Restore download cache
         uses: actions/cache@v4
