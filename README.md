@@ -9,6 +9,7 @@
 | 路由与硬件转发 | 普通 PPPoE、fw4 流表卸载和 ZTE NPU 硬件转发；不内置 mwan3、SyncDial 或同步拨号后端。 |
 | 网口 | 1× 2.5GbE WAN + 4× 2.5GbE LAN。从 WAN 向右依次为 LAN1、LAN2、LAN3、LAN4。 |
 | LuCI | Smartisan 为默认主题，Bootstrap 可选。 |
+| 透明代理 | Honk `c0c9de7`，配套 daeuniverse 中文界面；首次安装默认关闭，需自行导入配置。 |
 | AP / 光猫管理 | LuCI「网络 → 访问 AP / 光猫」可为物理接口配置管理子网地址，保留原来的 PPPoE 上网方式。 |
 
 ## 镜像与升级
@@ -30,6 +31,10 @@
 
 ## 构建
 
+本分支已切回 Honk，移除 Prism 和独立 dae 源码。订阅及分流配置见 [Honk 模板](docs/honk-template/README.md)，公开模板不包含私人订阅或节点凭据。
+
+当前源码整理后的完整固件尚未重新编译验证；此前 `make defconfig` 遇到 `dnsdist`、`luci-app-weechat` 递归依赖，不能将本次源码推送视为可直接刷入的新固件发布。
+
 使用 Debian / Ubuntu Linux，先安装 [OpenWrt 构建依赖](https://openwrt.org/docs/guide-developer/toolchain/install-buildsystem)，以及 [rustup](https://rustup.rs/)、`cmake`、`libclang-dev` 和 `zstd`。构建脚本会安装源码指定的 Rust 工具链。
 
 ```sh
@@ -50,5 +55,4 @@ make -j"$(nproc)"
 ## 致谢与许可
 
 - 固件基于 [OpenWrt](https://openwrt.org/)、[ImmortalWrt](https://github.com/immortalwrt/immortalwrt) 和 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)。
-- 定制包集参考 [cnjn/immortalwrt](https://github.com/cnjn/immortalwrt)，并集成 [zte-mesh](https://github.com/cnjn/zte-mesh)、[Smartisan](https://github.com/AndroidDeals/luci-theme-smartisan) 和 [ZWRT Prism](https://github.com/fxfall/ZWRT/tree/next/package/fxfall/luci-app-prism)。
 - 项目许可见 [`COPYING`](COPYING)；各第三方软件包适用各自的许可证。

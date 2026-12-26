@@ -49,7 +49,6 @@ zwrt-ppu-selftest --toggle-test   # Lossless runtime NPU-SQM (zfp-sqm) hook arm/
 | **WAN/LAN Roles / Flowtable / 4in6** | `/usr/libexec/zx279133-wan-ports` | `/sys/kernel/debug/zx279133-wanid`<br>`/sys/kernel/debug/zx279133-flows*`<br>`/sys/kernel/debug/zx279133-tm`<br>`/proc/net/nf_flowtable_summary`<br>`/proc/net/nf_flowtable_clients` |
 | **Wi-Fi 6 (`mt76`) / Wi-Fi 7 (`ath12k` / `mt7996e`) WOE** | `iw dev`, `lspci` | `/sys/kernel/debug/zx279133_wifi`<br>`/sys/kernel/debug/zx279133-woe` (MT7916)<br>`/sys/kernel/debug/zx279133-qca-woe` (QCN9224/6224)<br>`/sys/kernel/debug/zx279133_reorder` |
 | **NPU Smart SQM v5 / Client Rate Limits** | `sqm-npu-ctl status`<br>`npu-qos status`<br>`zte-client-limits list` | `/dev/zx279133-ctl` QoS ioctl telemetry, `zx279133-tm` |
-| **Direct-TUN Proxy (Prism / Mihomo / Sing-box)** | `zwrt-ppu-selftest --quick` | `/sys/module/tun` (`kmod-npu-tun`), `/sys/kernel/debug/zx279133-tun` |
 | **USB Offload & BTTL SEC Crypto** | `zx-sec-ctl` | `/sys/kernel/debug/zx279133_usb`<br>`grep zx279133 /proc/crypto` |
 | **Dual-Slot Status & Switching (SR1010 / SR7420)** | `zte-fwslot status` / `zte-fwslot info -j` | `/proc/mtd` |
 

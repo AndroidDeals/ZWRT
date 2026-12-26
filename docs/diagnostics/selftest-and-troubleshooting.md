@@ -49,7 +49,6 @@ zwrt-ppu-selftest --toggle-test   # 单独执行 NPU-SQM (zfp-sqm) 运行期动�
 | **WAN/LAN 映射 / 硬件流表 / 4in6** | `/usr/libexec/zx279133-wan-ports` | `/sys/kernel/debug/zx279133-wanid`<br>`/sys/kernel/debug/zx279133-flows*`<br>`/sys/kernel/debug/zx279133-tm`<br>`/proc/net/nf_flowtable_summary`<br>`/proc/net/nf_flowtable_clients` |
 | **Wi-Fi 6 (`mt76`) / Wi-Fi 7 (`ath12k` / `mt7996e`) 无线卸载** | `iw dev`、`lspci` | `/sys/kernel/debug/zx279133_wifi`<br>`/sys/kernel/debug/zx279133-woe`（MT7916）<br>`/sys/kernel/debug/zx279133-qca-woe`（QCN9224/6224）<br>`/sys/kernel/debug/zx279133_reorder` |
 | **NPU Smart SQM v5 / 单机限速** | `sqm-npu-ctl status`<br>`npu-qos status`<br>`zte-client-limits list` | `/dev/zx279133-ctl` QoS 遥测输出、`zx279133-tm` 计数 |
-| **TUN 透明代理（Prism / Mihomo / Sing-box）** | `zwrt-ppu-selftest --quick` | `/sys/module/tun`（`kmod-npu-tun`）、`/sys/kernel/debug/zx279133-tun` |
 | **USB 卸载 & BTTL SEC 硬件加解密** | `zx-sec-ctl` | `/sys/kernel/debug/zx279133_usb`<br>`grep zx279133 /proc/crypto` |
 | **双分区槽位查询与切换（SR1010 / SR7420）** | `zte-fwslot status` / `zte-fwslot info -j` | `/proc/mtd` |
 
