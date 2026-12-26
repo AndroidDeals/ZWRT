@@ -23,21 +23,42 @@ SR1010 Max 回收合并原厂 `firmware-slot1 + firmware-slot2 + Plugin = 122 Mi
 > [!CAUTION]
 > **布局限制**：原厂或双槽系统不能直接刷本分支的 Sysupgrade；本分支不提供首次转换包。Max 也拒绝通过 `sysupgrade` 刷回双槽或原厂升级包。转换前应备份原厂与双槽 MTD 分区。
 
-- 在已运行 SR1010 Max 的系统内，后续升级直接使用 LuCI 上传 `zte_zxslc-sr1010-max-squashfs-sysupgrade.bin` 或执行 `sysupgrade` 即可（由 `zte-fwslot flash-single` + `nand_do_upgrade` 自动完成）。
+> 上游另有首次转单槽流程，但本分支的升级脚本仍限制为已安装 Max 单槽系统；不要将上游的转换步骤直接用于本分支镜像。
+
+- **已在 SR1010 Max 系统内升级**：直接使用 LuCI 上传 `zte_zxslc-sr1010-max-squashfs-sysupgrade.bin` 或执行 `sysupgrade` 即可。
 
 ---
 
-## 三、TTL 串口参数与现状说明
+## 三、TTL 串口参数与 U-Boot 引导说明
 
 | 项目 | 说明 |
 | :--- | :--- |
 | **串口参数** | `115200 8N1`，流控 `None`，`3.3V`（禁接 VCC） |
 | **板载 UART 焊盘参考（星云 MAX，社区实测 #74）** | 4-pin 排针从上到下依次为 `1. GND` / `2. TX` / `3. RX` / `4. VCC`（禁接 VCC）。注意社区反馈（#74）主板丝印的 `2/3` 脚与常规标法可能相反（`2` 脚接 USB-TTL 的 `TX`、`3` 脚接 USB-TTL 的 `RX` 方可通信）；如上电无回显，请优先对调 `TX`/`RX` 两线。 |
-| **原厂 U-Boot 参数** | 静态分析原厂 `mtd0` 备份确认 `baudrate=115200`、`bootdelay=2`、`ethact=eth0`、`console=ttyAMA0,115200n8` |
-| **原厂 U-Boot 命令现状** | **待实测确认**。原厂 `mtd0` bootloader 包含 `unlock [addr]` / X-Modem 解锁提示，静态扫描未发现明文 `tftp`/`bootm`/`help` 命令字符串；解锁后的具体 TFTP 救砖命令目前尚未收录实机验证日志。 |
+| **原厂 U-Boot 参数** | `U-Boot 2021.01`（二级 `cspboot`），`baudrate=115200`、`bootdelay=2`、`ethact=eth0`（对应 **WAN 口**，默认 `192.168.1.1`）、`console=ttyAMA0,115200n8` |
+| **进入 U-Boot 控制台（社区实测 #604）** | 上电串口出现 `*** Press 1 means entering boot mode***` 倒计时时按数字键 **`1`** 中断启动，进入控制台需输入解锁密码（社区单机实测密码 `5cE080@fyBD`，**仅作单机参考，不同出厂批次/版本可能不同，不保证通用**）。进入后具备完整 `help` / `bdinfo` / `tftpboot` / `bootm` / `nand` 命令。 |
+
+### TTL + TFTP 内存引导 `initramfs.itb`（救砖 / 转单槽）
+
+1. 将电脑直连路由器 **WAN 口**（U-Boot `eth0`），配置静态 IP（如 `192.168.1.100/24`）并启动 TFTP 服务，将 `*-initramfs.itb` 放入 TFTP 根目录。
+2. 在 U-Boot 控制台执行（**仅在当前会话 `setenv`，切勿 `saveenv` 覆盖原厂环境**）：
+
+```text
+setenv ipaddr 192.168.1.1
+setenv serverip 192.168.1.100
+# 限制 FDT/initrd 重定位地址低于 DTS 高端 no-map 保留内存（0x9d500000..0x9fffffff），
+# 避免压中 se_hash@9e100000 导致 zx279133-eth 初始化返回 -ENOMEM (-12)
+setenv bootm_low 0x80000000
+setenv bootm_size 0x1b400000
+setenv fdt_high 0x9b000000
+setenv initrd_high 0x9b000000
+tftpboot 0x84000000 immortalwrt-zte-zx279133-zte_zxslc-sr1010-max-initramfs.itb
+bootm 0x84000000
+```
 
 > [!IMPORTANT]
-> 本分支没有可照抄的原厂 U-Boot 解锁／TFTP 流程。不要套用其他机型的 SPI-NAND 擦写命令。
+> 1. `zx279133-sr1010.dts` 在 512 MiB DDR 高端 `0x9d500000..0x9fffffff` 定义了 `ipsec`/`idm`/`se_hash`/`bmu` 四段 `no-map` 保留区；若不设置上述 4 个环境变量，U-Boot 默认会将 FDT/initrd 重定位至高位并压中 `se_hash@9e100000`，引起 NPU/以太网初始化失败。
+> 2. **严禁直接执行 `nand erase` / `nand write` 触碰第四节所列只读分区**；双槽均无法启动时优先用上述 TFTP `initramfs` 救砖，或使用编程器恢复事先备份的 `mtd` 镜像。
 
 ---
 

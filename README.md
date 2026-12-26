@@ -1,6 +1,6 @@
 # ZWRT · 星云 MAX（SR1010 Max）
 
-`sr1010-zwrt-cnjn` 分支**只构建中兴星云 MAX（ZTE ZXSLC SR1010 Max）固件**。基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 ImmortalWrt 25.12.1 / Linux 7.3.9，唯一机型为 `zte_zxslc-sr1010-max`。
+`sr1010-zwrt-cnjn` 分支**只构建中兴星云 MAX（ZTE ZXSLC SR1010 Max）固件**。基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 ImmortalWrt / Linux 7.3.10，唯一机型为 `zte_zxslc-sr1010-max`。
 
 ## 固件功能
 
@@ -33,7 +33,7 @@
 
 本分支已切回 Honk，移除 Prism 和独立 dae 源码。订阅及分流配置见 [Honk 模板](docs/honk-template/README.md)，公开模板不包含私人订阅或节点凭据。
 
-当前源码整理后的完整固件尚未重新编译验证；此前 `make defconfig` 遇到 `dnsdist`、`luci-app-weechat` 递归依赖，不能将本次源码推送视为可直接刷入的新固件发布。
+已合并官方 `next` 至 `11bd6973a8`，修正虚拟包依赖展开引起的 `defconfig` 递归依赖，并更新 Actions 的 Honk 包集检查。Linux 配置与板级驱动检查、完整内核补丁应用、升级脚本语法及 Max 镜像匹配回归检查通过；部分定制补丁应用仍有偏移或 fuzz，完整固件尚未重新编译或刷机验证。本次源码更新不是可直接刷入的新固件发布。
 
 使用 Debian / Ubuntu Linux，先安装 [OpenWrt 构建依赖](https://openwrt.org/docs/guide-developer/toolchain/install-buildsystem)，以及 [rustup](https://rustup.rs/)、`cmake`、`libclang-dev` 和 `zstd`。构建脚本会安装源码指定的 Rust 工具链。
 
