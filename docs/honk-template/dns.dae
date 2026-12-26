@@ -1,5 +1,5 @@
 dns {
-    ipversion_prefer: 6
+    ipversion_prefer: 0
     use_host: true
     max_cache_size: 8192
     upstream {
